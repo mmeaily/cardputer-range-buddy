@@ -2,6 +2,7 @@
 #include <M5Cardputer.h>
 
 #include "audio_hal.h"
+#include "cli.h"
 #include "screens.h"
 #include "settings.h"
 #include "storage.h"
@@ -34,5 +35,6 @@ void setup() {
 void loop() {
     M5Cardputer.update();
     app::loop(s_canvas);
+    cli::poll();
     delay(1);
 }

@@ -1,5 +1,6 @@
 #include "rb_presets.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "rb_units.h"
@@ -107,6 +108,53 @@ Load loadFromPreset(const BulletPreset& p) {
     l.mvTempK = 288.15f;
     l.mvTempSens = 0.0f;
     return l;
+}
+
+bool parseBulletCsv(const char* line, CustomBullet& out) {
+    if (!line) return false;
+    while (*line == ' ' || *line == '\t') ++line;
+    if (!*line || *line == '#' || *line == '\r' || *line == '\n') return false;
+    // split into at most 8 fields
+    char buf[160];
+    strncpy(buf, line, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    char* f[8];
+    int n = 0;
+    char* p = buf;
+    while (n < 8) {
+        f[n++] = p;
+        char* c = strchr(p, ',');
+        if (!c) break;
+        *c = 0;
+        p = c + 1;
+    }
+    if (n != 8) return false;
+    for (int i = 0; i < 8; ++i) {   // trim
+        while (*f[i] == ' ' || *f[i] == '"') ++f[i];
+        char* e = f[i] + strlen(f[i]);
+        while (e > f[i] && (e[-1] == ' ' || e[-1] == '\r' || e[-1] == '\n' || e[-1] == '"')) *--e = 0;
+    }
+    const char* m = f[2];
+    if ((m[0] == 'G' || m[0] == 'g') && (m[1] == '1' || m[1] == '7') && m[2] == 0)
+        out.model = m[1] == '1' ? DragModel::G1 : DragModel::G7;
+    else
+        return false;   // also rejects the header row
+    auto num = [](const char* s, float& v) {
+        char* end = nullptr;
+        v = strtof(s, &end);
+        return end && end != s && *end == 0;
+    };
+    if (!num(f[3], out.bc) || !num(f[4], out.grains) || !num(f[5], out.diameterIn) || !num(f[6], out.lengthIn) ||
+        !num(f[7], out.mvFps))
+        return false;
+    if (out.bc <= 0 || out.bc > 2 || out.grains <= 0 || out.diameterIn <= 0 || out.mvFps < 300 || out.mvFps > 5000 ||
+        out.lengthIn < 0 || !f[0][0] || !f[1][0])
+        return false;
+    strncpy(out.caliber, f[0], sizeof(out.caliber) - 1);
+    out.caliber[sizeof(out.caliber) - 1] = 0;
+    strncpy(out.name, f[1], sizeof(out.name) - 1);
+    out.name[sizeof(out.name) - 1] = 0;
+    return true;
 }
 
 }  // namespace rb

@@ -2,6 +2,7 @@
 
 #include <SD.h>
 #include <SPI.h>
+#include <time.h>
 
 #include "rb_units.h"
 
@@ -23,16 +24,44 @@ bool begin() {
 
 bool available() { return s_ok; }
 
+void timestamp(char* out, size_t n) {
+    const time_t t = time(nullptr);
+    if (t < 1600000000) {   // clock not set (no RTC; set from the companion page or CLI)
+        if (n) out[0] = 0;
+        return;
+    }
+    struct tm tmv;
+    localtime_r(&t, &tmv);
+    strftime(out, n, "%Y-%m-%dT%H:%M:%S", &tmv);
+}
+
+size_t loadBullets(rb::CustomBullet* out, size_t max) {
+    if (!s_ok) return 0;
+    File f = SD.open("/rangebuddy/bullets.csv", FILE_READ);
+    if (!f) return 0;
+    size_t n = 0;
+    char line[160];
+    while (f.available() && n < max) {
+        const size_t len = f.readBytesUntil('\n', line, sizeof(line) - 1);
+        line[len] = 0;
+        if (rb::parseBulletCsv(line, out[n])) ++n;
+    }
+    f.close();
+    return n;
+}
+
 bool logString(uint32_t session, uint32_t stringNo, const char* mode, const rb::ShotString& s) {
     if (!s_ok || s.count() == 0) return false;
     const char* path = "/rangebuddy/strings.csv";
     const bool fresh = !SD.exists(path);
     File f = SD.open(path, FILE_APPEND);
     if (!f) return false;
-    if (fresh) f.println("session,string,mode,shot,time_s,split_s");
+    if (fresh) f.println("session,string,mode,shot,time_s,split_s,timestamp");
+    char ts[24];
+    timestamp(ts, sizeof(ts));
     for (size_t i = 0; i < s.count(); ++i) {
-        f.printf("%lu,%lu,%s,%u,%.3f,%.3f\n", (unsigned long)session, (unsigned long)stringNo, mode,
-                 (unsigned)(i + 1), s.at(i) / 1e6, s.split(i) / 1e6);
+        f.printf("%lu,%lu,%s,%u,%.3f,%.3f,%s\n", (unsigned long)session, (unsigned long)stringNo, mode,
+                 (unsigned)(i + 1), s.at(i) / 1e6, s.split(i) / 1e6, ts);
     }
     f.close();
     return true;
@@ -51,8 +80,10 @@ bool logDrill(const char* name, const char* scoring, float rawTimeS, float final
     const bool fresh = !SD.exists(path);
     File f = SD.open(path, FILE_APPEND);
     if (!f) return false;
-    if (fresh) f.println("drill,scoring,raw_time_s,final_time_s,points,hit_factor");
-    f.printf("%s,%s,%.3f,%.3f,%.1f,%.4f\n", name, scoring, rawTimeS, finalTimeS, points, hf);
+    if (fresh) f.println("drill,scoring,raw_time_s,final_time_s,points,hit_factor,timestamp");
+    char ts[24];
+    timestamp(ts, sizeof(ts));
+    f.printf("%s,%s,%.3f,%.3f,%.1f,%.4f,%s\n", name, scoring, rawTimeS, finalTimeS, points, hf, ts);
     f.close();
     return true;
 }

@@ -403,6 +403,25 @@ void test_two_zone_wind() {
     TEST_ASSERT_FLOAT_WITHIN(0.02f * fabsf(w1), w1, wn + s.solveAt(farOnly, r).windRad);
 }
 
+void test_bullet_csv_parse() {
+    CustomBullet b;
+    TEST_ASSERT_TRUE(parseBulletCsv("6.5 Creedmoor, Hornady 140gr ELD-M ,G7,0.326,140,0.264,1.37,2710\r\n", b));
+    TEST_ASSERT_TRUE(strcmp(b.caliber, "6.5 Creedmoor") == 0);
+    TEST_ASSERT_TRUE(strcmp(b.name, "Hornady 140gr ELD-M") == 0);
+    TEST_ASSERT_TRUE(b.model == DragModel::G7);
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.326f, b.bc);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 2710.0f, b.mvFps);
+    const Load l = loadFromPreset(b.view());
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 140 * kKgPerGrain, l.massKg);
+    TEST_ASSERT_TRUE(!parseBulletCsv("caliber,name,model,bc,grains,diameter_in,length_in,mv_fps", b));
+    TEST_ASSERT_TRUE(!parseBulletCsv("# comment", b));
+    TEST_ASSERT_TRUE(!parseBulletCsv("", b));
+    TEST_ASSERT_TRUE(!parseBulletCsv(".308,X,G2,0.3,168,0.308,1.2,2650", b));     // bad model
+    TEST_ASSERT_TRUE(!parseBulletCsv(".308,X,G1,abc,168,0.308,1.2,2650", b));     // bad number
+    TEST_ASSERT_TRUE(!parseBulletCsv(".308,X,G1,0.45,168,0.308,1.2", b));         // too few fields
+    TEST_ASSERT_TRUE(!parseBulletCsv(".308,X,G1,0.45,168,0.308,1.2,99999", b));   // out of range
+}
+
 // ------------------------------------------------------------------ presets
 
 void test_presets_sane_and_solvable() {
@@ -754,6 +773,7 @@ int main(int, char**) {
     RUN_TEST(test_tools_ranging_lead_cant_clicks);
     RUN_TEST(test_mpbr_and_twist);
     RUN_TEST(test_two_zone_wind);
+    RUN_TEST(test_bullet_csv_parse);
     RUN_TEST(test_presets_sane_and_solvable);
     RUN_TEST(test_presets_grouped_by_caliber);
     RUN_TEST(test_detector_finds_shots_with_correct_onsets);

@@ -166,6 +166,7 @@ const MenuItem kSettingsItems[] = {
     {"Timer & audio", timerSettingsScreen},
     {"Ballistics options", ballOptForm},
     {"IMU level / zero", levelScreen},
+    {"Wi-Fi companion", companionScreen},
     {"Backup to SD", nullptr, doBackup},
     {"Restore from SD", nullptr, askRestore},
     {"Factory reset", nullptr, askFactoryReset},

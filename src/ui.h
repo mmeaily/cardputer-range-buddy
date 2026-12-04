@@ -183,4 +183,4 @@ private:
 void confirm(const char* question, void (*onYes)());
 
 // Firmware version string.
-#define RB_VERSION "0.2.0"
+#define RB_VERSION "0.5.0"

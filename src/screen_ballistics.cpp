@@ -139,6 +139,7 @@ class LibraryScreen : public Screen {
 public:
     void onEnter() override {
         if (stage_ == 0) {
+            nSd_ = storage::loadBullets(sd_, kMaxSd);
             // Open on the caliber of the current load, if it is a preset.
             const int cur = rb::findPreset(g_settings.profile.loadName);
             if (cur >= 0) {
@@ -163,9 +164,15 @@ public:
         if (k.enter || k.space || k.right) {
             if (stage_ == 0) {
                 calSel_ = sel_;
-                nLoads_ = rb::presetsForCaliber(rb::caliberName((size_t)sel_), loads_, kMaxLoads);
+                if (isSd(sel_)) nLoads_ = nSd_ < kMaxLoads ? nSd_ : kMaxLoads;
+                else nLoads_ = rb::presetsForCaliber(rb::caliberName((size_t)sel_), loads_, kMaxLoads);
                 stage_ = 1;
                 sel_ = 0;
+            } else if (isSd(calSel_)) {
+                applyPreset(sd_[sel_].view());
+                stage_ = 0;
+                sel_ = calSel_;
+                app::pop();
             } else {
                 apply(loads_[sel_]);
                 stage_ = 0;
@@ -177,7 +184,7 @@ public:
     void draw(M5Canvas& c) override {
         char buf[48];
         if (stage_ == 0) drawHeader(c, "BULLET LIBRARY");
-        else drawHeader(c, rb::caliberName((size_t)calSel_));
+        else drawHeader(c, isSd(calSel_) ? "SD: bullets.csv" : rb::caliberName((size_t)calSel_));
         const int n = count();
         constexpr int rows = 5, rowH = 17, top = 19;
         if (sel_ < scroll_) scroll_ = sel_;
@@ -190,20 +197,30 @@ public:
             if (s) c.fillRoundRect(2, y, 236, rowH - 1, 3, theme::sel);
             c.setTextColor(s ? theme::accent : theme::fg);
             c.setTextDatum(top_left);
-            if (stage_ == 0) {
+            if (stage_ == 0 && isSd(i)) {
+                c.setTextColor(s ? theme::accent : theme::good);
+                c.drawString("SD card: bullets.csv", 8, y);
+                snprintf(buf, sizeof(buf), "%u loads", (unsigned)nSd_);
+                c.setTextColor(theme::dim);
+                c.setTextDatum(top_right);
+                c.drawString(buf, 232, y);
+            } else if (stage_ == 0) {
                 c.drawString(rb::caliberName((size_t)i), 8, y);
                 size_t tmp[kMaxLoads];
                 snprintf(buf, sizeof(buf), "%u loads", (unsigned)rb::presetsForCaliber(rb::caliberName((size_t)i), tmp, kMaxLoads));
                 c.setTextColor(theme::dim);
                 c.setTextDatum(top_right);
                 c.drawString(buf, 232, y);
+            } else if (isSd(calSel_)) {
+                snprintf(buf, sizeof(buf), "%s %s", sd_[i].caliber, sd_[i].name);
+                c.drawString(buf, 8, y);
             } else {
                 c.drawString(rb::preset(loads_[i]).name, 8, y);
             }
         }
         c.setTextDatum(top_left);
         if (stage_ == 1 && n > 0) {
-            const rb::BulletPreset& p = rb::preset(loads_[sel_]);
+            const rb::BulletPreset p = isSd(calSel_) ? sd_[sel_].view() : rb::preset(loads_[sel_]);
             snprintf(buf, sizeof(buf), "%s %.3f  %.0fgr  %.0f%s", p.model == rb::DragModel::G7 ? "G7" : "G1", p.bc,
                      p.grains, toDisplay(FK::Velocity, p.mvFps * rb::kMetersPerFoot), unitLabel(FK::Velocity));
             c.setFont(&fonts::Font2);
@@ -216,10 +233,12 @@ public:
     }
 
 private:
-    static constexpr size_t kMaxLoads = 16;
-    int count() const { return stage_ == 0 ? (int)rb::caliberCount() : (int)nLoads_; }
-    void apply(size_t idx) {
-        const rb::BulletPreset& bp = rb::preset(idx);
+    static constexpr size_t kMaxLoads = 32;
+    static constexpr size_t kMaxSd = 32;
+    bool isSd(int i) const { return nSd_ > 0 && i == (int)rb::caliberCount(); }
+    int count() const { return stage_ == 0 ? (int)rb::caliberCount() + (nSd_ ? 1 : 0) : (int)nLoads_; }
+    void apply(size_t idx) { applyPreset(rb::preset(idx)); }
+    void applyPreset(const rb::BulletPreset& bp) {
         const rb::Load l = rb::loadFromPreset(bp);
         Profile& p = g_settings.profile;
         strncpy(p.loadName, bp.name, sizeof(p.loadName) - 1);
@@ -241,6 +260,8 @@ private:
     int stage_ = 0, sel_ = 0, calSel_ = 0, scroll_ = 0;
     size_t loads_[kMaxLoads];
     size_t nLoads_ = 0;
+    rb::CustomBullet sd_[kMaxSd];
+    size_t nSd_ = 0;
 };
 
 LibraryScreen s_library;
