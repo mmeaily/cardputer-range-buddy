@@ -174,7 +174,7 @@ on the roadmap.
 
 ### Build and flash
 ```sh
-git clone https://github.com/cmpsamurai/cardputer-range-buddy.git
+git clone https://github.com/mmeaily/cardputer-range-buddy.git
 cd cardputer-range-buddy
 python -m platformio run -e cardputer                 # build
 python -m platformio run -e cardputer -t upload       # flash (USB-C)
