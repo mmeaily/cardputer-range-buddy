@@ -43,6 +43,19 @@ bool readKey(Key& k) {
     return k.any();
 }
 
+// ------------------------------------------------------------------ theme
+
+namespace theme {
+uint16_t bg = TFT_BLACK, fg = TFT_WHITE, dim = 0x8410, accent = 0xFD20, good = 0x07E0, bad = 0xF800, sel = 0x2945;
+void apply(int which) {
+    if (which == 1) {   // night: everything in reds, low luminance
+        bg = TFT_BLACK; fg = 0xC000; dim = 0x6000; accent = 0xFA00; good = 0xFB20; bad = 0xF800; sel = 0x2000;
+    } else {
+        bg = TFT_BLACK; fg = TFT_WHITE; dim = 0x8410; accent = 0xFD20; good = 0x07E0; bad = 0xF800; sel = 0x2945;
+    }
+}
+}  // namespace theme
+
 // ------------------------------------------------------------------ app stack
 
 namespace app {
@@ -52,6 +65,10 @@ bool s_dirty = true;
 char s_toast[40] = {0};
 uint32_t s_toastUntil = 0;
 uint32_t s_lastDraw = 0;
+uint32_t s_lastInput = 0;
+bool s_dimmed = false;
+bool s_lowBatWarned = false;
+uint32_t s_lastBatCheck = 0;
 }  // namespace
 
 void push(Screen* s) {
@@ -86,13 +103,35 @@ void loop(M5Canvas& c) {
     Screen* s = top();
     if (!s) return;
     Key k;
+    const uint32_t t0 = millis();
     if (readKey(k)) {
-        s->onKey(k);
+        s_lastInput = t0;
+        if (s_dimmed) {   // first key only wakes the screen
+            s_dimmed = false;
+            M5Cardputer.Display.setBrightness((uint8_t)g_settings.brightness);
+        } else {
+            s->onKey(k);
+        }
         s_dirty = true;
         s = top();
     }
     s->update();
     const uint32_t now = millis();
+    // Auto-dim when idle (never while a live screen such as a running timer is up).
+    if (s->live()) s_lastInput = now;
+    if (!s_dimmed && g_settings.autoDimSec > 0 && now - s_lastInput > (uint32_t)g_settings.autoDimSec * 1000u) {
+        s_dimmed = true;
+        M5Cardputer.Display.setBrightness((uint8_t)(g_settings.brightness / 8 + 2));
+    }
+    // Low battery warning once per boot (below 10 %).
+    if (now - s_lastBatCheck > 10000) {
+        s_lastBatCheck = now;
+        const int bat = M5.Power.getBatteryLevel();
+        if (!s_lowBatWarned && bat >= 0 && bat < 10 && !M5.Power.isCharging()) {
+            s_lowBatWarned = true;
+            setToast("Battery low");
+        }
+    }
     const bool toastOn = s_toast[0] && now < s_toastUntil;
     if (s_toast[0] && !toastOn) {
         s_toast[0] = 0;
@@ -446,4 +485,132 @@ void FormScreen::draw(M5Canvas& c) {
     if (hint) drawHint(c, hint);
     else if (form.editing()) drawFooter(c, "ENT save  DEL erase  `:cancel  ;:save+up");
     else drawFooter(c, ";/. move  ENT edit  type=new value  `:back");
+}
+
+// ------------------------------------------------------------------ text input
+
+void TextInputScreen::open(const char* title, const char* initial, size_t maxLen, void (*onDone)(const char*)) {
+    title_ = title;
+    max_ = maxLen < sizeof(buf_) - 1 ? maxLen : sizeof(buf_) - 1;
+    strncpy(buf_, initial ? initial : "", max_);
+    buf_[max_] = 0;
+    len_ = strlen(buf_);
+    onDone_ = onDone;
+}
+
+void TextInputScreen::onKey(const Key& k) {
+    if (k.esc) { app::pop(); return; }
+    if (k.enter) {
+        void (*cb)(const char*) = onDone_;
+        static char out[48];
+        strncpy(out, buf_, sizeof(out));
+        app::pop();
+        if (cb) cb(out);
+        return;
+    }
+    if (k.del) {
+        if (len_) buf_[--len_] = 0;
+        app::invalidate();
+        return;
+    }
+    char ch = k.space ? ' ' : k.ch;
+    if (ch >= 32 && ch < 127 && len_ < max_) {
+        buf_[len_++] = ch;
+        buf_[len_] = 0;
+        app::invalidate();
+    }
+}
+
+void TextInputScreen::draw(M5Canvas& c) {
+    drawHeader(c, title_);
+    c.setFont(&fonts::Font4);
+    c.setTextDatum(top_left);
+    c.drawRect(4, 44, 232, 34, theme::accent);
+    // show the tail if the text is wider than the box
+    const char* shown = buf_;
+    while (*shown && c.textWidth(shown) > 220) ++shown;
+    c.setTextColor(theme::fg);
+    c.drawString(shown, 10, 50);
+    const int cx = 10 + c.textWidth(shown);
+    if ((millis() / 500) % 2 == 0) c.fillRect(cx + 1, 50, 2, 24, theme::accent);
+    c.setFont(&fonts::Font2);
+    c.setTextColor(theme::dim);
+    char b[24];
+    snprintf(b, sizeof(b), "%u/%u", (unsigned)len_, (unsigned)max_);
+    c.drawString(b, 6, 84);
+    drawFooter(c, "ENT ok  DEL erase  ` cancel");
+}
+
+TextInputScreen& textInput() {
+    static TextInputScreen s;
+    return s;
+}
+
+// ------------------------------------------------------------------ menu / confirm
+
+void MenuScreen::onKey(const Key& k) {
+    if (k.esc) { app::pop(); return; }
+    if (k.down) sel_ = (sel_ + 1) % n_;
+    if (k.up) sel_ = (sel_ + n_ - 1) % n_;
+    int pick = -1;
+    if (k.enter || k.space || k.right) pick = sel_;
+    if (k.ch >= '1' && k.ch <= '9' && k.ch - '1' < n_ && !k.bareArrow) pick = k.ch - '1';
+    if (pick >= 0) {
+        sel_ = pick;
+        if (items_[pick].screen) app::push(items_[pick].screen());
+        else if (items_[pick].action) items_[pick].action();
+    }
+    app::invalidate();
+}
+
+void MenuScreen::draw(M5Canvas& c) {
+    int y = drawHeader(c, title_);
+    c.setFont(&fonts::Font2);
+    const int rows = 6;
+    int top = sel_ - rows + 1;
+    if (top < 0) top = 0;
+    for (int r = 0; r < rows && top + r < n_; ++r) {
+        const int i = top + r;
+        if (i == sel_) c.fillRect(0, y - 1, 240, 17, theme::sel);
+        char b[48];
+        snprintf(b, sizeof(b), "%d  %s", i + 1, items_[i].label);
+        c.setTextColor(i == sel_ ? theme::accent : theme::fg);
+        c.drawString(b, 6, y);
+        if (items_[i].screen) {
+            c.setTextColor(theme::dim);
+            c.drawString(">", 228, y);
+        }
+        y += 17;
+    }
+    drawFooter(c, "arrows/1-9 select  ENT open  ` back");
+}
+
+namespace {
+class ConfirmScreen : public Screen {
+public:
+    const char* q = "";
+    void (*yes)() = nullptr;
+    void onKey(const Key& k) override {
+        void (*cb)() = yes;
+        app::pop();
+        if ((k.ch == 'y' || k.ch == 'Y') && cb) cb();
+    }
+    void draw(M5Canvas& c) override {
+        drawHeader(c, "CONFIRM");
+        c.setFont(&fonts::Font2);
+        c.setTextColor(theme::fg);
+        c.setTextDatum(middle_center);
+        c.drawString(q, 120, 55);
+        c.setTextColor(theme::accent);
+        c.drawString("y = yes   any other key = no", 120, 85);
+        c.setTextDatum(top_left);
+    }
+};
+ConfirmScreen s_confirm;
+}  // namespace
+
+void confirm(const char* question, void (*onYes)()) {
+    s_confirm.q = question;
+    s_confirm.yes = onYes;
+    app::push(&s_confirm);
 }

@@ -20,6 +20,7 @@ void setup() {
 
     settingsLoad();
     M5Cardputer.Display.setBrightness((uint8_t)g_settings.brightness);
+    theme::apply(g_settings.theme);
 
     s_canvas.setColorDepth(16);
     s_canvas.createSprite(M5Cardputer.Display.width(), M5Cardputer.Display.height());

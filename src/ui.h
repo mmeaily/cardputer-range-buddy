@@ -17,14 +17,10 @@ struct Key {
 bool readKey(Key& k);
 
 // ------------------------------------------------------------------ theme
+// Runtime colours so the night (red) theme can swap them.
 namespace theme {
-constexpr uint16_t bg = TFT_BLACK;
-constexpr uint16_t fg = TFT_WHITE;
-constexpr uint16_t dim = 0x8410;       // grey
-constexpr uint16_t accent = 0xFD20;    // amber
-constexpr uint16_t good = 0x07E0;      // green
-constexpr uint16_t bad = 0xF800;       // red
-constexpr uint16_t sel = 0x2945;       // selection background
+extern uint16_t bg, fg, dim, accent, good, bad, sel;
+void apply(int which);   // 0 = day, 1 = night (red, preserves dark adaptation)
 }  // namespace theme
 
 // ------------------------------------------------------------------ screens
@@ -143,3 +139,44 @@ private:
     const char* title_;
     void (*onChange_)();
 };
+
+// ------------------------------------------------------------------ text input
+// Single-line text editor. Enter accepts (calls onDone with the text), Esc cancels.
+class TextInputScreen : public Screen {
+public:
+    void open(const char* title, const char* initial, size_t maxLen, void (*onDone)(const char*));
+    void onKey(const Key& k) override;
+    bool live() const override { return true; }   // cursor blink
+    void draw(M5Canvas& c) override;
+private:
+    const char* title_ = "";
+    char buf_[48] = {0};
+    size_t len_ = 0, max_ = 0;
+    void (*onDone_)(const char*) = nullptr;
+};
+// Shared instance: textInput().open(...) then app::push(&textInput()).
+TextInputScreen& textInput();
+
+// ------------------------------------------------------------------ menu / confirm
+struct MenuItem {
+    const char* label;
+    Screen* (*screen)() = nullptr;   // push this screen...
+    void (*action)() = nullptr;      // ...or run this
+};
+class MenuScreen : public Screen {
+public:
+    MenuScreen(const char* title, const MenuItem* items, int n) : title_(title), items_(items), n_(n) {}
+    void onKey(const Key& k) override;
+    void draw(M5Canvas& c) override;
+private:
+    const char* title_;
+    const MenuItem* items_;
+    int n_;
+    int sel_ = 0;
+};
+
+// "Are you sure?" screen: y / Enter runs onYes, anything else cancels.
+void confirm(const char* question, void (*onYes)());
+
+// Firmware version string.
+#define RB_VERSION "0.2.0"

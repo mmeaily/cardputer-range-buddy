@@ -64,6 +64,7 @@ public:
 
     TimerState state() const { return state_; }
     const ShotString& shots() const { return shots_; }
+    ShotString& editableShots() { return shots_; }   // review edits after the string
     int64_t startUs() const { return t0_; }
     int64_t beepDueUs() const { return beepDue_; }
     uint8_t nextPar() const { return nextPar_; }

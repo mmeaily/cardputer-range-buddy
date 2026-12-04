@@ -2,6 +2,9 @@
 #include <math.h>
 
 #include "rb_units.h"
+#include <Preferences.h>
+
+#include "audio_hal.h"
 #include "screens.h"
 #include "settings.h"
 #include "storage.h"
@@ -87,10 +90,72 @@ LevelScreen s_level;
 // ---------------------------------------------------------------- settings
 
 const char* const kUnits[] = {"Metric", "Imperial"};
+const char* const kThemes[] = {"Day", "Night (red)"};
+const char* const kOffOnM[] = {"Off", "On"};
 
-void applyBrightness() { M5Cardputer.Display.setBrightness((uint8_t)g_settings.brightness); }
+void applyDisplay() {
+    M5Cardputer.Display.setBrightness((uint8_t)g_settings.brightness);
+    theme::apply(g_settings.theme);
+}
 
-FormScreen s_settings("SETTINGS", applyBrightness);
+FormScreen s_displayForm("DISPLAY", applyDisplay);
+FormScreen s_unitsForm("UNITS");
+FormScreen s_ballOptForm("BALLISTICS OPTIONS");
+
+Screen* displayForm() {
+    if (s_displayForm.form.fields.empty()) {
+        auto& f = s_displayForm.form.fields;
+        f.push_back(Field::choice("Theme", &g_settings.theme, kThemes, 2));
+        f.push_back(Field::integer("Brightness", &g_settings.brightness, 10, 255));
+        f.push_back(Field::integer("Auto-dim s", &g_settings.autoDimSec, 0, 3600));
+    }
+    return &s_displayForm;
+}
+
+void resetUnitPrefs() {
+    for (auto& u : g_settings.unitPref) u = 0;
+    settingsSave();
+    toast("Per-field units cleared");
+}
+
+Screen* unitsForm() {
+    if (s_unitsForm.form.fields.empty()) {
+        s_unitsForm.form.fields.push_back(Field::choice("Units", &g_settings.imperial, kUnits, 2));
+    }
+    return &s_unitsForm;
+}
+
+Screen* ballOptForm() {
+    if (s_ballOptForm.form.fields.empty()) {
+        auto& f = s_ballOptForm.form.fields;
+        f.push_back(Field::choice("Aero jump", &g_settings.aeroJump, kOffOnM, 2));
+        f.push_back(Field::choice("Cant correction", &g_settings.cantCorrection, kOffOnM, 2));
+        f.push_back(Field::integer("Clicks / rev", &g_settings.clicksPerRev, 0, 400));
+    }
+    return &s_ballOptForm;
+}
+
+void doFactoryReset() {
+    Preferences p;
+    if (p.begin("rangebuddy", false)) { p.clear(); p.end(); }
+    if (p.begin("rbdrills", false)) { p.clear(); p.end(); }
+    if (p.begin("rbprof", false)) { p.clear(); p.end(); }
+    ESP.restart();
+}
+void askFactoryReset() { confirm("Erase all settings, profiles, drills?", doFactoryReset); }
+
+Screen* infoScreen();
+const MenuItem kSettingsItems[] = {
+    {"Display", displayForm},
+    {"Units", unitsForm},
+    {"Reset per-field units", nullptr, resetUnitPrefs},
+    {"Timer & audio", timerSettingsScreen},
+    {"Ballistics options", ballOptForm},
+    {"IMU level / zero", levelScreen},
+    {"Factory reset", nullptr, askFactoryReset},
+    {"About", infoScreen},
+};
+MenuScreen s_settings("SETTINGS", kSettingsItems, sizeof(kSettingsItems) / sizeof(kSettingsItems[0]));
 
 // ---------------------------------------------------------------- info
 
@@ -112,7 +177,9 @@ public:
             c.drawString(value, 110, y);
             y += 18;
         };
-        line("Firmware", "Range Buddy 0.1", theme::fg);
+        line("Firmware", "Range Buddy " RB_VERSION, theme::fg);
+        line("Audio", audio::engine() == audio::Engine::Duplex ? "full duplex"
+                      : (audio::fellBack() ? "compat (fallback)" : "compat"), theme::fg);
         snprintf(buf, sizeof(buf), "%d%%  %.2f V", (int)M5.Power.getBatteryLevel(),
                  M5.Power.getBatteryVoltage() / 1000.0f);
         line("Battery", buf, theme::fg);
@@ -130,7 +197,7 @@ Screen* infoScreen() { return &s_info; }
 
 // ---------------------------------------------------------------- icons
 
-enum class Icon : uint8_t { Timer, Reticle, Level, Sliders, Gear, Info };
+enum class Icon : uint8_t { Timer, Reticle, Level, Sliders, Gear, Info, Target };
 
 // Vector icons drawn with primitives, centred on (cx, cy), about 32 px across.
 void drawIcon(M5Canvas& c, Icon icon, int cx, int cy, uint16_t col, uint16_t bg) {
@@ -192,6 +259,15 @@ void drawIcon(M5Canvas& c, Icon icon, int cx, int cy, uint16_t col, uint16_t bg)
             c.fillCircle(cx, cy, 5, bg);
             break;
         }
+        case Icon::Target: {   // steel plate on a stand + hit marks
+            c.drawCircle(cx, cy - 2, 13, col);
+            c.drawCircle(cx, cy - 2, 12, col);
+            c.drawCircle(cx, cy - 2, 7, col);
+            c.fillCircle(cx, cy - 2, 3, col);
+            c.drawWideLine(cx, cy + 11, cx, cy + 16, 2.0f, col);
+            c.drawWideLine(cx - 8, cy + 16, cx + 8, cy + 16, 2.0f, col);
+            break;
+        }
         case Icon::Info: {
             c.fillCircle(cx, cy, 15, col);
             c.fillCircle(cx, cy - 7, 2, bg);
@@ -211,9 +287,9 @@ struct Tile {
 
 const Tile kTiles[] = {
     {"Timer", Icon::Timer, timerScreen},
+    {"Drills", Icon::Target, drillsScreen},
     {"Ballistics", Icon::Reticle, ballisticsScreen},
     {"Level", Icon::Level, levelScreen},
-    {"Timer Setup", Icon::Sliders, timerSettingsScreen},
     {"Settings", Icon::Gear, settingsScreen},
     {"Info", Icon::Info, infoScreen},
 };
@@ -282,11 +358,4 @@ HomeScreen s_home;
 Screen* homeScreen() { return &s_home; }
 Screen* levelScreen() { return &s_level; }
 
-Screen* settingsScreen() {
-    if (s_settings.form.fields.empty()) {
-        auto& f = s_settings.form.fields;
-        f.push_back(Field::choice("Units", &g_settings.imperial, kUnits, 2));
-        f.push_back(Field::integer("Brightness", &g_settings.brightness, 10, 255));
-    }
-    return &s_settings;
-}
+Screen* settingsScreen() { return &s_settings; }

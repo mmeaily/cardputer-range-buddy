@@ -38,6 +38,25 @@ bool logString(uint32_t session, uint32_t stringNo, const char* mode, const rb::
     return true;
 }
 
+bool wavPath(char* out, size_t n, uint32_t session, uint32_t stringNo) {
+    if (!s_ok) return false;
+    if (!SD.exists("/rangebuddy/wav")) SD.mkdir("/rangebuddy/wav");
+    snprintf(out, n, "/rangebuddy/wav/s%03lu_%03lu.wav", (unsigned long)session, (unsigned long)stringNo);
+    return true;
+}
+
+bool logDrill(const char* name, const char* scoring, float rawTimeS, float finalTimeS, float points, float hf) {
+    if (!s_ok) return false;
+    const char* path = "/rangebuddy/drills.csv";
+    const bool fresh = !SD.exists(path);
+    File f = SD.open(path, FILE_APPEND);
+    if (!f) return false;
+    if (fresh) f.println("drill,scoring,raw_time_s,final_time_s,points,hit_factor");
+    f.printf("%s,%s,%.3f,%.3f,%.1f,%.4f\n", name, scoring, rawTimeS, finalTimeS, points, hf);
+    f.close();
+    return true;
+}
+
 bool saveDope(const rb::TrajectoryPoint* pts, size_t n, bool imperial, bool moa) {
     if (!s_ok) return false;
     File f = SD.open("/rangebuddy/dope.csv", FILE_WRITE);
