@@ -4,14 +4,17 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unity.h>
 
 #include <vector>
 
 #include "rb_ballistics.h"
+#include "rb_drills.h"
 #include "rb_presets.h"
 #include "rb_shot_detector.h"
 #include "rb_timer.h"
+#include "rb_tools.h"
 #include "rb_units.h"
 
 using namespace rb;
@@ -245,6 +248,134 @@ void test_unreachable_range() {
     TEST_ASSERT_TRUE(p.rangeM == 0.0f);   // not reached -> flagged by rangeM 0
 }
 
+// ------------------------------------------------------------------ advanced drag / truing / tools
+
+void test_banded_bc_single_band_equals_plain() {
+    Load a = load308();
+    a.model = DragModel::G1;
+    a.bc = 0.505f;
+    Load b = a;
+    b.bcN = 1;
+    b.bcVel[0] = 0;
+    b.bcVal[0] = 0.505f;
+    Solver sa(rifle308(), a, Atmosphere()), sb(rifle308(), b, Atmosphere());
+    ShotConditions c;
+    const float r = 800 * kMetersPerYard;
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, radToMil(sa.solveAt(c, r).elevRad), radToMil(sb.solveAt(c, r).elevRad));
+    // a lower BC band at low speed adds drop
+    b.bcN = 2;
+    b.bcVel[0] = 600; b.bcVal[0] = 0.505f;
+    b.bcVel[1] = 0;   b.bcVal[1] = 0.450f;
+    Solver sc(rifle308(), b, Atmosphere());
+    TEST_ASSERT_TRUE(sc.solveAt(c, r).elevRad > sa.solveAt(c, r).elevRad);
+}
+
+void test_dsf_only_affects_low_mach() {
+    Load l = load308();
+    l.dsfN = 1;
+    l.dsfMach[0] = 1.0f;
+    l.dsfFactor[0] = 1.10f;
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.0f, l.dsfAt(2.0f));     // supersonic untouched
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 1.10f, l.dsfAt(0.9f));
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 1.05f, l.dsfAt(1.1f));    // ramp
+    Solver s0(rifle308(), load308(), Atmosphere()), s1(rifle308(), l, Atmosphere());
+    ShotConditions c;
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, radToMil(s0.solveAt(c, 500 * kMetersPerYard).elevRad),
+                             radToMil(s1.solveAt(c, 500 * kMetersPerYard).elevRad));
+    TEST_ASSERT_TRUE(s1.solveAt(c, 1200 * kMetersPerYard).elevRad > s0.solveAt(c, 1200 * kMetersPerYard).elevRad);
+}
+
+void test_dsf_truing_recovers_factor() {
+    Rifle r = rifle308();
+    Load truth = load308();
+    truth.dsfN = 1;
+    truth.dsfMach[0] = 0.95f;
+    truth.dsfFactor[0] = 1.08f;
+    ShotConditions c;
+    c.useSpinDrift = false;
+    const float range = 1150 * kMetersPerYard;
+    Solver st(r, truth, Atmosphere());
+    const float obs = st.solveAt(c, range).elevRad;
+    Load out;
+    float mach = 0, f = 0;
+    TEST_ASSERT_TRUE(trueDsf(r, load308(), Atmosphere(), c, range, obs, out, mach, f));
+    Solver sv(r, out, Atmosphere());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, radToMil(obs), radToMil(sv.solveAt(c, range).elevRad));
+    TEST_ASSERT_TRUE(f > 1.0f);
+}
+
+void test_mv_temperature_table() {
+    Load l = load308();
+    l.mvTabN = 3;
+    l.mvTabK[0] = cToK(0);  l.mvTabMps[0] = 780;
+    l.mvTabK[1] = cToK(20); l.mvTabMps[1] = 790;
+    l.mvTabK[2] = cToK(40); l.mvTabMps[2] = 810;
+    Solver s(rifle308(), l, Atmosphere());
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 785.0f, s.muzzleVelocity(cToK(10)));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 800.0f, s.muzzleVelocity(cToK(30)));
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 775.0f, s.muzzleVelocity(cToK(-10)));   // extrapolates
+}
+
+void test_custom_drag_model_matches_g7_equivalent() {
+    // A CDM equal to the G7 curve scaled by the form factor must reproduce the G7 solution.
+    static float mach[84], cd[84];
+    Load g = load308();
+    const float sdLb = (g.massKg / kKgPerGrain / 7000.0f) / ((g.diameterM / kMetersPerInch) * (g.diameterM / kMetersPerInch));
+    const float formFactor = sdLb / g.bc;
+    int n = 0;
+    for (float m = 0.0f; m <= 4.0f + 1e-4f; m += 0.05f, ++n) {
+        mach[n] = m;
+        cd[n] = standardCd(DragModel::G7, m) * formFactor;
+    }
+    Load cdm = g;
+    cdm.cdmMach = mach;
+    cdm.cdmCd = cd;
+    cdm.cdmN = (uint16_t)n;
+    Solver a(rifle308(), g, Atmosphere()), b(rifle308(), cdm, Atmosphere());
+    ShotConditions c;
+    const float r = 1000 * kMetersPerYard;
+    TEST_ASSERT_FLOAT_WITHIN(0.05f, radToMil(a.solveAt(c, r).elevRad), radToMil(b.solveAt(c, r).elevRad));
+}
+
+void test_tools_ranging_lead_cant_clicks() {
+    // 18" (0.4572 m) target at 2 mil -> 228.6 m
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 228.6f, milRange(0.4572f, 2.0f));
+    TEST_ASSERT_FLOAT_WITHIN(0.5f, 100 * kMetersPerYard, moaRange(1.047f * kMetersPerInch, 1.0f));
+    // 1.5 m/s walker, 0.5 s TOF at 400 m -> 0.75 m lead -> ~1.875 mil
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 1.875f, radToMil(leadAngleRad(1.5f, 0.5f, 400.0f)));
+    float w, e;
+    cantError(milToRad(10.0f), degToRad(5.0f), w, e);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.872f, radToMil(w));
+    TEST_ASSERT_TRUE(e > 0 && radToMil(e) < 0.05f);
+    // group 2" low at 100 yd -> dial up 0.556 mil -> 6 clicks of 0.1
+    const float corr = zeroCorrectionRad(-2.0f * kMetersPerInch, 100 * kMetersPerYard);
+    TEST_ASSERT_EQUAL(6, clicksFor(corr, milToRad(0.1f)));
+    int32_t rv, rm;
+    turretTurns(123, 100, rv, rm);
+    TEST_ASSERT_EQUAL(1, rv);
+    TEST_ASSERT_EQUAL(23, rm);
+    turretTurns(-45, 100, rv, rm);
+    TEST_ASSERT_EQUAL(0, rv);
+    TEST_ASSERT_EQUAL(-45, rm);
+}
+
+void test_mpbr_and_twist() {
+    float zero = 0, ord = 0;
+    const float mpbr = maxPointBlankRange(rifle308(), load308(), Atmosphere(), 8 * kMetersPerInch, zero, ord);
+    printf("MPBR 8in: %.0f m, zero %.0f m, max ord at %.0f m\n", mpbr, zero, ord);
+    TEST_ASSERT_TRUE(mpbr > 230 && mpbr < 320);       // .308 class: ~270 m
+    TEST_ASSERT_TRUE(zero > 180 && zero < 270);
+    TEST_ASSERT_TRUE(ord > 80 && ord < zero);
+    const float tw = twistForStability(load308(), load308().mvMps, Atmosphere(), 1.5f);
+    printf("Twist for Sg 1.5: 1:%.1f in\n", tw / kMetersPerInch);
+    TEST_ASSERT_TRUE(tw / kMetersPerInch > 11.0f && tw / kMetersPerInch < 14.5f);
+    // Round trip: that twist gives Sg ~1.5
+    Rifle r = rifle308();
+    r.twistM = tw;
+    Solver s(r, load308(), Atmosphere());
+    TEST_ASSERT_FLOAT_WITHIN(0.02f, 1.5f, s.stabilityFactor(Atmosphere()));
+}
+
 // ------------------------------------------------------------------ presets
 
 void test_presets_sane_and_solvable() {
@@ -366,6 +497,142 @@ void test_sensitivity_mapping() {
     TEST_ASSERT_TRUE(ShotDetector::thresholdFor(5) < ShotDetector::thresholdFor(4));
 }
 
+// ------------------------------------------------------------------ drills / scoring
+
+static const DrillDef* drillNamed(const char* n) {
+    for (size_t i = 0; i < builtinDrillCount(); ++i)
+        if (strcmp(builtinDrill(i).name, n) == 0) return &builtinDrill(i);
+    return nullptr;
+}
+
+void test_comstock_hit_factor() {
+    DrillDef d = *drillNamed("El Presidente");
+    StringResult r;
+    r.timeUs = 8000000;   // 8.00 s
+    r.shots = 12;
+    r.hits.a = 10; r.hits.c = 2;           // minor: 50 + 6 = 56
+    DrillScore s = scoreDrill(d, &r, 1);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 56.0f, s.points);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 7.0f, s.hitFactor);
+    d.major = 1;                            // major: 50 + 8 = 58
+    s = scoreDrill(d, &r, 1);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 58.0f, s.points);
+    r.hits.a = 9; r.hits.miss = 1;          // minor miss: 45 + 6 - 10 = 41
+    d.major = 0;
+    s = scoreDrill(d, &r, 1);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 41.0f, s.points);
+    TEST_ASSERT_TRUE(s.higherIsBetter);
+    // points never go negative
+    StringResult bad;
+    bad.timeUs = 1000000;
+    bad.hits.miss = 5;
+    TEST_ASSERT_FLOAT_WITHIN(1e-6f, 0.0f, scoreDrill(d, &bad, 1).points);
+}
+
+void test_virginia_extra_shots() {
+    DrillDef d = *drillNamed("Virginia 2/tgt");
+    StringResult r;
+    r.timeUs = 4000000;
+    r.shots = 7;           // one extra shot
+    r.hits.a = 6;          // 30 points
+    DrillScore s = scoreDrill(d, &r, 1);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 20.0f, s.points);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 5.0f, s.hitFactor);
+}
+
+void test_time_plus_and_idpa() {
+    DrillDef fast = *drillNamed("FAST");
+    StringResult r;
+    r.timeUs = 6500000;
+    r.hits.miss = 1;       // +2 s
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 8.5f, scoreDrill(fast, &r, 1).finalTimeS);
+    DrillDef idpa = *drillNamed("IDPA 3-target");
+    StringResult q;
+    q.timeUs = 5000000;
+    q.hits.pd0 = 3; q.hits.pd1 = 2; q.hits.pd3 = 1;   // +2 +3
+    q.hits.proc = 1;                                   // +3
+    q.hits.noShoot = 1;                                // HNT +5
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 18.0f, scoreDrill(idpa, &q, 1).finalTimeS);
+}
+
+void test_steel_challenge_drop_worst_and_cap() {
+    DrillDef d = *drillNamed("SC Smoke&Hope");
+    StringResult r[5];
+    const float t[5] = {3.0f, 2.5f, 4.0f, 2.8f, 2.6f};
+    for (int i = 0; i < 5; ++i) r[i].timeUs = (uint32_t)(t[i] * 1e6f);
+    r[1].hits.miss = 1;    // 2.5 + 3 = 5.5 -> becomes worst, dropped
+    DrillScore s = scoreDrill(d, r, 5);
+    TEST_ASSERT_EQUAL(1, s.droppedString);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 3.0f + 4.0f + 2.8f + 2.6f, s.finalTimeS);
+    r[2].timeUs = 45000000;   // capped at 30 s, and now the worst
+    s = scoreDrill(d, r, 5);
+    TEST_ASSERT_EQUAL(2, s.droppedString);
+}
+
+void test_fixed_time_points_only() {
+    DrillDef d = *drillNamed("Fixed Time 5s");
+    StringResult r;
+    r.timeUs = 9999999;
+    r.hits.a = 4; r.hits.d = 1;   // 20 + 1
+    DrillScore s = scoreDrill(d, &r, 1);
+    TEST_ASSERT_FLOAT_WITHIN(1e-3f, 21.0f, s.primary);
+}
+
+void test_builtin_drills_valid() {
+    TEST_ASSERT_TRUE(builtinDrillCount() >= 20);
+    for (size_t i = 0; i < builtinDrillCount(); ++i) {
+        const DrillDef& d = builtinDrill(i);
+        TEST_ASSERT_TRUE(strlen(d.name) > 0);
+        TEST_ASSERT_TRUE(d.strings >= 1 && d.strings <= kMaxDrillStrings);
+        TEST_ASSERT_TRUE(d.startMode <= 3);
+        for (size_t j = 0; j < i; ++j) TEST_ASSERT_TRUE(strcmp(builtinDrill(j).name, d.name) != 0);
+    }
+}
+
+void test_split_classification() {
+    TEST_ASSERT_TRUE(classifySplit(0, 900000, 450000, 1100000) == SplitKind::First);
+    TEST_ASSERT_TRUE(classifySplit(1, 200000, 450000, 1100000) == SplitKind::Split);
+    TEST_ASSERT_TRUE(classifySplit(2, 500000, 450000, 1100000) == SplitKind::Transition);
+    TEST_ASSERT_TRUE(classifySplit(3, 1500000, 450000, 1100000) == SplitKind::Reload);
+}
+
+void test_string_edit_and_stats() {
+    ShotString s;
+    s.add(1000000); s.add(1200000); s.add(1250000); s.add(1450000);
+    TEST_ASSERT_TRUE(s.remove(2));            // echo at 1.25 s
+    TEST_ASSERT_EQUAL(3, (int)s.count());
+    TEST_ASSERT_EQUAL(250000, (int)s.split(2));
+    TEST_ASSERT_TRUE(s.insert(1100000));      // missed shot
+    TEST_ASSERT_EQUAL(1100000, (int)s.at(1));
+    TEST_ASSERT_EQUAL(4, (int)s.count());
+    ShotString e;
+    e.add(1000000); e.add(1200000); e.add(1400000); e.add(1600000);
+    TEST_ASSERT_EQUAL(0, (int)e.stddevSplit());
+    e.add(2000000);   // splits 0.2,0.2,0.2,0.4 -> mean 0.25, sd ~0.0866
+    TEST_ASSERT_TRUE(e.stddevSplit() > 80000 && e.stddevSplit() < 92000);
+}
+
+void test_detector_ducking_and_peaks() {
+    DetectorConfig cfg;
+    cfg.sensitivity = 8;   // low threshold
+    ShotDetector d(cfg);
+    auto v = noise(24000, 100, 5);
+    addShot(v, 4800, 0.25f, 11);      // "par beep"-level transient, inside duck window
+    addShot(v, 14400, 0.95f, 12);     // real shot, also inside the window: loud enough
+    d.duckUntil(20000, 0.5f);
+    std::vector<uint64_t> on;
+    std::vector<float> pk;
+    uint64_t o[8];
+    float p[8];
+    for (size_t i = 0; i < v.size(); i += 240) {
+        const size_t k = d.process(&v[i], 240, i, o, 8, p);
+        for (size_t j = 0; j < k; ++j) { on.push_back(o[j]); pk.push_back(p[j]); }
+    }
+    TEST_ASSERT_EQUAL(1, (int)on.size());
+    TEST_ASSERT_TRUE(on[0] >= 14400 && on[0] <= 14424);
+    TEST_ASSERT_TRUE(pk[0] > 0.6f);
+}
+
 // ------------------------------------------------------------------ timer
 
 void test_timer_random_delay_and_shots() {
@@ -452,6 +719,13 @@ int main(int, char**) {
     RUN_TEST(test_thin_air_needs_less_elevation);
     RUN_TEST(test_truing_recovers_mv);
     RUN_TEST(test_unreachable_range);
+    RUN_TEST(test_banded_bc_single_band_equals_plain);
+    RUN_TEST(test_dsf_only_affects_low_mach);
+    RUN_TEST(test_dsf_truing_recovers_factor);
+    RUN_TEST(test_mv_temperature_table);
+    RUN_TEST(test_custom_drag_model_matches_g7_equivalent);
+    RUN_TEST(test_tools_ranging_lead_cant_clicks);
+    RUN_TEST(test_mpbr_and_twist);
     RUN_TEST(test_presets_sane_and_solvable);
     RUN_TEST(test_presets_grouped_by_caliber);
     RUN_TEST(test_detector_finds_shots_with_correct_onsets);
@@ -459,6 +733,15 @@ int main(int, char**) {
     RUN_TEST(test_detector_ignores_quiet_and_noise);
     RUN_TEST(test_detector_blanking);
     RUN_TEST(test_sensitivity_mapping);
+    RUN_TEST(test_comstock_hit_factor);
+    RUN_TEST(test_virginia_extra_shots);
+    RUN_TEST(test_time_plus_and_idpa);
+    RUN_TEST(test_steel_challenge_drop_worst_and_cap);
+    RUN_TEST(test_fixed_time_points_only);
+    RUN_TEST(test_builtin_drills_valid);
+    RUN_TEST(test_split_classification);
+    RUN_TEST(test_string_edit_and_stats);
+    RUN_TEST(test_detector_ducking_and_peaks);
     RUN_TEST(test_timer_random_delay_and_shots);
     RUN_TEST(test_timer_par_beeps);
     RUN_TEST(test_timer_spy_mode);

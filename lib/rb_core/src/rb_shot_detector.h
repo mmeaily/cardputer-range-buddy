@@ -28,11 +28,18 @@ public:
 
     // Process `n` samples whose first sample has absolute index `firstIndex`.
     // Detected onset indices are written to `onsets` (up to maxOnsets). Returns count.
+    // Each onset is reported once its 3 ms peak window has been seen (possibly in the next
+    // block); `peaks` (optional) receives the peak level 0..1 in that window.
     size_t process(const int16_t* samples, size_t n, uint64_t firstIndex,
-                   uint64_t* onsets, size_t maxOnsets);
+                   uint64_t* onsets, size_t maxOnsets, float* peaks = nullptr);
 
     // Ignore any trigger before this absolute sample index (e.g. own beep).
     void blankUntil(uint64_t index) { blankUntil_ = index; }
+    // Until `index`, require at least `minThreshold` (e.g. above the device's own par beep).
+    void duckUntil(uint64_t index, float minThreshold) { duckUntil_ = index; duckMin_ = minThreshold; }
+    // Largest level seen while blanked (used to learn how loud our own beep is at the mic).
+    float blankedPeak() const { return blankedPeak_; }
+    void resetBlankedPeak() { blankedPeak_ = 0; }
 
     const DetectorLevels& levels() const { return levels_; }
     const DetectorConfig& config() const { return cfg_; }
@@ -51,6 +58,12 @@ private:
     float riseRatio_ = 8.0f;
     uint64_t lockUntil_ = 0;
     uint64_t blankUntil_ = 0;
+    uint64_t duckUntil_ = 0;
+    float duckMin_ = 0;
+    float blankedPeak_ = 0;
+    bool pending_ = false;      // onset waiting for its peak window
+    uint64_t pendingIdx_ = 0;
+    float pendingPeak_ = 0;
     DetectorLevels levels_;
 };
 

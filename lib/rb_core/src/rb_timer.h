@@ -33,6 +33,11 @@ public:
     uint32_t total() const { return count_ ? t_[count_ - 1] : 0; }
     uint32_t bestSplit() const;    // excludes the first shot; 0 if < 2 shots
     uint32_t avgSplit() const;     // excludes the first shot; 0 if < 2 shots
+    uint32_t stddevSplit() const;  // population std-dev of splits (excl. first); 0 if < 3 shots
+    // Remove shot i (false trigger / echo). Later shots keep their absolute times.
+    bool remove(size_t i);
+    // Insert a shot at an absolute time (keeps order). False if full.
+    bool insert(uint32_t us);
 private:
     uint32_t t_[kMaxShots];
     size_t count_ = 0;

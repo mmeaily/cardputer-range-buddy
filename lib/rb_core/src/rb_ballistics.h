@@ -35,6 +35,37 @@ struct Load {
     float mvMps       = 792.5f;      // muzzle velocity at mvTempK
     float mvTempK     = 288.15f;     // temperature MV was measured at
     float mvTempSens  = 0.0f;        // m/s per K (powder temperature sensitivity)
+
+    // Velocity-banded BC (Sierra style): bcVal[i] applies at speeds >= bcVel[i] (m/s).
+    // Sorted by descending velocity; the last band applies below. bcN = 0 -> use `bc`.
+    static constexpr int kMaxBands = 5;
+    uint8_t bcN = 0;
+    float bcVel[kMaxBands] = {0};
+    float bcVal[kMaxBands] = {0};
+
+    // Drag scale factors vs Mach (Kestrel-style DSF, for transonic/subsonic truing).
+    // Interpolated; 1.0 above (highest Mach + 0.2) so supersonic flight is untouched.
+    static constexpr int kMaxDsf = 6;
+    uint8_t dsfN = 0;
+    float dsfMach[kMaxDsf] = {0};
+    float dsfFactor[kMaxDsf] = {0};
+
+    // Muzzle velocity vs powder temperature table (overrides mvTempSens when mvTabN >= 2).
+    static constexpr int kMaxMvTab = 5;
+    uint8_t mvTabN = 0;
+    float mvTabK[kMaxMvTab] = {0};
+    float mvTabMps[kMaxMvTab] = {0};
+
+    // Custom drag model: the bullet's own Cd vs Mach (ascending Mach). When set, `bc` and the
+    // G-model are ignored and drag uses mass and diameter directly. Storage is owned by caller.
+    const float* cdmMach = nullptr;
+    const float* cdmCd = nullptr;
+    uint16_t cdmN = 0;
+
+    // Drag scale factor at a Mach number (1.0 when no DSF table).
+    float dsfAt(float mach) const;
+    // Effective G-model BC at a speed (banded or single).
+    float bcAt(float speedMps) const;
 };
 
 struct Rifle {
@@ -108,6 +139,12 @@ private:
     float zeroSpinRad_ = 0.0f;   // spin drift at the zero range, absorbed by the windage zero
     bool zeroValid_ = false;
 };
+
+// DSF truing: find the drag scale factor at the bullet's Mach at `rangeM` that makes the
+// solver predict `observedElevRad`. Adds/updates that point in the returned load.
+// Returns false on failure.
+bool trueDsf(const Rifle& rifle, const Load& load, const Atmosphere& zeroAtmo, const ShotConditions& c,
+             float rangeM, float observedElevRad, Load& out, float& machOut, float& factorOut);
 
 // Muzzle-velocity truing: find the MV that makes the solver predict `observedElevRad`
 // of dial at `rangeM` under conditions `c`. Returns the trued MV (m/s) or <0 on failure.

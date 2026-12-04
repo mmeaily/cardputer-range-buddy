@@ -42,14 +42,18 @@ void ShotDetector::reset() {
     floor_ = 0.001f;
     lockUntil_ = 0;
     blankUntil_ = 0;
+    duckUntil_ = 0;
+    blankedPeak_ = 0;
+    pending_ = false;
     levels_.peak = 0;
     levels_.floor = floor_;
 }
 
 size_t ShotDetector::process(const int16_t* s, size_t n, uint64_t firstIndex,
-                             uint64_t* onsets, size_t maxOnsets) {
-    const float thresh = levels_.threshold;
+                             uint64_t* onsets, size_t maxOnsets, float* peaks) {
+    const float baseThresh = levels_.threshold;
     const uint64_t echoSamples = (uint64_t)cfg_.echoMs * cfg_.sampleRate / 1000u;
+    const uint64_t peakWin = cfg_.sampleRate * 3u / 1000u;
     size_t found = 0;
     float blockPeak = 0;
 
@@ -64,9 +68,24 @@ size_t ShotDetector::process(const int16_t* s, size_t n, uint64_t firstIndex,
         env_ = a > env_ ? a : env_ * fastDecay_;
         const uint64_t idx = firstIndex + i;
         const bool locked = idx < lockUntil_ || idx < blankUntil_;
+        if (idx < blankUntil_ && a > blankedPeak_) blankedPeak_ = a;
+        const float thresh = (idx < duckUntil_ && duckMin_ > baseThresh) ? duckMin_ : baseThresh;
 
+        if (pending_) {
+            if (a > pendingPeak_) pendingPeak_ = a;
+            if (idx >= pendingIdx_ + peakWin) {
+                if (found < maxOnsets) {
+                    onsets[found] = pendingIdx_;
+                    if (peaks) peaks[found] = pendingPeak_ > 1.0f ? 1.0f : pendingPeak_;
+                    ++found;
+                }
+                pending_ = false;
+            }
+        }
         if (!locked && a > thresh && a > riseRatio_ * floor_) {
-            if (found < maxOnsets) onsets[found++] = idx;
+            pending_ = true;
+            pendingIdx_ = idx;
+            pendingPeak_ = a;
             lockUntil_ = idx + echoSamples;
         }
         // While blanked (own beep, codec pop) let the floor follow the signal so a sound

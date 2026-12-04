@@ -76,6 +76,19 @@ inline Vec3 cross(Vec3 a, Vec3 b) {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
 
+float cdmCd(const Load& l, float m) {
+    if (m <= l.cdmMach[0]) return l.cdmCd[0];
+    const int n = l.cdmN;
+    if (m >= l.cdmMach[n - 1]) return l.cdmCd[n - 1];
+    int lo = 0, hi = n - 1;
+    while (hi - lo > 1) {
+        const int mid = (lo + hi) / 2;
+        if (l.cdmMach[mid] <= m) lo = mid; else hi = mid;
+    }
+    const float f = (m - l.cdmMach[lo]) / (l.cdmMach[hi] - l.cdmMach[lo]);
+    return l.cdmCd[lo] + f * (l.cdmCd[hi] - l.cdmCd[lo]);
+}
+
 }  // namespace
 
 float standardCd(DragModel model, float mach) {
@@ -111,7 +124,46 @@ Solver::Solver(const Rifle& rifle, const Load& load, const Atmosphere& zeroAtmo,
                const SolverOptions& opt)
     : rifle_(rifle), load_(load), zeroAtmo_(zeroAtmo), opt_(opt) {}
 
+float Load::dsfAt(float mach) const {
+    if (dsfN == 0) return 1.0f;
+    // points sorted ascending by Mach (callers keep them sorted)
+    const float topM = dsfMach[dsfN - 1];
+    if (mach >= topM + 0.2f) return 1.0f;
+    if (mach >= topM) {   // ramp back to 1.0 above the highest point
+        const float f = (mach - topM) / 0.2f;
+        return dsfFactor[dsfN - 1] + f * (1.0f - dsfFactor[dsfN - 1]);
+    }
+    if (mach <= dsfMach[0]) return dsfFactor[0];
+    for (int i = 1; i < dsfN; ++i) {
+        if (mach <= dsfMach[i]) {
+            const float f = (mach - dsfMach[i - 1]) / (dsfMach[i] - dsfMach[i - 1]);
+            return dsfFactor[i - 1] + f * (dsfFactor[i] - dsfFactor[i - 1]);
+        }
+    }
+    return dsfFactor[dsfN - 1];
+}
+
+float Load::bcAt(float speed) const {
+    if (bcN == 0) return bc;
+    for (int i = 0; i < bcN; ++i)
+        if (speed >= bcVel[i]) return bcVal[i];
+    return bcVal[bcN - 1];
+}
+
 float Solver::muzzleVelocity(float tempK) const {
+    if (load_.mvTabN >= 2) {
+        const int n = load_.mvTabN;
+        if (tempK <= load_.mvTabK[0]) {
+            const float s = (load_.mvTabMps[1] - load_.mvTabMps[0]) / (load_.mvTabK[1] - load_.mvTabK[0]);
+            return load_.mvTabMps[0] + s * (tempK - load_.mvTabK[0]);
+        }
+        for (int i = 1; i < n; ++i) {
+            if (tempK <= load_.mvTabK[i] || i == n - 1) {
+                const float s = (load_.mvTabMps[i] - load_.mvTabMps[i - 1]) / (load_.mvTabK[i] - load_.mvTabK[i - 1]);
+                return load_.mvTabMps[i - 1] + s * (tempK - load_.mvTabK[i - 1]);
+            }
+        }
+    }
     return load_.mvMps + load_.mvTempSens * (tempK - load_.mvTempK);
 }
 
@@ -134,7 +186,12 @@ size_t Solver::integrate(float boreAngle, const ShotConditions& c, const float* 
                          TrajectoryPoint* out, bool zeroing) {
     const float rho = c.atmo.density();
     const float sos = c.atmo.speedOfSound();
-    const float kBase = rho * (kPi / 8.0f) / (load_.bc * kBcToKgM2);
+    // Drag constant: G-model uses 1/(BC); a custom drag model uses the bullet's own d^2/m.
+    const bool cdm = load_.cdmN >= 2 && load_.cdmMach && load_.cdmCd;
+    const float kRho = rho * (kPi / 8.0f);
+    const float kCdm = cdm ? kRho * load_.diameterM * load_.diameterM / load_.massKg : 0.0f;
+    const bool banded = load_.bcN > 0;
+    const float kBase = kRho / (load_.bc * kBcToKgM2);
     const float v0 = muzzleVelocity(c.atmo.temperatureK);
 
     // Frame: x along line of sight, y perpendicular up, z right.
@@ -154,7 +211,15 @@ size_t Solver::integrate(float boreAngle, const ShotConditions& c, const float* 
     auto accel = [&](const Vec3& v) -> Vec3 {
         const Vec3 va = {v.x - wind.x, v.y - wind.y, v.z - wind.z};
         const float speed = norm(va);
-        const float k = kBase * standardCd(model, speed / sos) * speed;
+        const float mach = speed / sos;
+        float k;
+        if (cdm) {
+            k = kCdm * cdmCd(load_, mach) * speed;
+        } else {
+            const float kb = banded ? kRho / (load_.bcAt(speed) * kBcToKgM2) : kBase;
+            k = kb * standardCd(model, mach) * speed;
+        }
+        if (load_.dsfN) k *= load_.dsfAt(mach);
         Vec3 a = va * (-k) + grav;
         if (omega.x != 0 || omega.y != 0 || omega.z != 0) a = a + cross(omega, v) * -2.0f;
         return a;
@@ -283,6 +348,59 @@ TrajectoryPoint Solver::solveAt(const ShotConditions& c, float rangeM) {
     TrajectoryPoint tp;
     solve(c, &rangeM, 1, &tp);
     return tp;
+}
+
+bool trueDsf(const Rifle& rifle, const Load& load, const Atmosphere& zeroAtmo, const ShotConditions& c,
+             float rangeM, float observedElevRad, Load& out, float& machOut, float& factorOut) {
+    // Mach of the bullet at that range with the current table.
+    Solver s0(rifle, load, zeroAtmo);
+    const TrajectoryPoint tp0 = s0.solveAt(c, rangeM);
+    if (tp0.rangeM <= 0) return false;
+    const float mach = tp0.mach;
+    auto withFactor = [&](float f) {
+        Load l = load;
+        int idx = -1;
+        for (int i = 0; i < l.dsfN; ++i)
+            if (fabsf(l.dsfMach[i] - mach) < 0.02f) idx = i;
+        if (idx < 0) {
+            if (l.dsfN >= Load::kMaxDsf) return l;   // full: caller must clear points
+            // insert sorted
+            int pos = l.dsfN;
+            while (pos > 0 && l.dsfMach[pos - 1] > mach) {
+                l.dsfMach[pos] = l.dsfMach[pos - 1];
+                l.dsfFactor[pos] = l.dsfFactor[pos - 1];
+                --pos;
+            }
+            l.dsfMach[pos] = mach;
+            l.dsfFactor[pos] = f;
+            ++l.dsfN;
+        } else {
+            l.dsfFactor[idx] = f;
+        }
+        return l;
+    };
+    auto err = [&](float f) {
+        Load l = withFactor(f);
+        Solver s(rifle, l, zeroAtmo);
+        const TrajectoryPoint tp = s.solveAt(c, rangeM);
+        if (tp.rangeM <= 0) return 1.0f;
+        return tp.elevRad - observedElevRad;
+    };
+    float f0 = 0.9f, f1 = 1.1f;
+    float e0 = err(f0), e1 = err(f1);
+    for (int i = 0; i < 30 && fabsf(e1) > 2e-6f; ++i) {
+        if (e1 == e0) return false;
+        float f2 = f1 - e1 * (f1 - f0) / (e1 - e0);
+        if (f2 < 0.3f) f2 = 0.3f;
+        if (f2 > 3.0f) f2 = 3.0f;
+        f0 = f1; e0 = e1;
+        f1 = f2; e1 = err(f1);
+    }
+    if (fabsf(e1) > 1e-4f) return false;
+    out = withFactor(f1);
+    machOut = mach;
+    factorOut = f1;
+    return true;
 }
 
 float trueMuzzleVelocity(const Rifle& rifle, const Load& load, const Atmosphere& zeroAtmo,

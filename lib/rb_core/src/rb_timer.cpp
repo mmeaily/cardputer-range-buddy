@@ -1,5 +1,7 @@
 #include "rb_timer.h"
 
+#include <math.h>
+
 namespace rb {
 
 const char* startModeName(StartMode m) {
@@ -33,6 +35,36 @@ uint32_t ShotString::bestSplit() const {
         if (s < best) best = s;
     }
     return best;
+}
+
+uint32_t ShotString::stddevSplit() const {
+    if (count_ < 3) return 0;
+    const double mean = avgSplit();
+    double acc = 0;
+    for (size_t i = 1; i < count_; ++i) {
+        const double d = (double)split(i) - mean;
+        acc += d * d;
+    }
+    return (uint32_t)sqrt(acc / (double)(count_ - 1));
+}
+
+bool ShotString::remove(size_t i) {
+    if (i >= count_) return false;
+    for (size_t j = i + 1; j < count_; ++j) t_[j - 1] = t_[j];
+    --count_;
+    return true;
+}
+
+bool ShotString::insert(uint32_t us) {
+    if (count_ >= kMaxShots) return false;
+    size_t pos = count_;
+    while (pos > 0 && t_[pos - 1] > us) {
+        t_[pos] = t_[pos - 1];
+        --pos;
+    }
+    t_[pos] = us;
+    ++count_;
+    return true;
 }
 
 uint32_t ShotString::avgSplit() const {
