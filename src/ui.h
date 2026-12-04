@@ -45,6 +45,10 @@ void replace(Screen* s);
 Screen* top();
 void invalidate();
 void loop(M5Canvas& c);
+// Remote control from the serial CLI (`key`, `shot`): queue a key press as if typed, and
+// access the frame buffer last drawn.
+void injectKey(const Key& k);
+M5Canvas* canvas();
 }  // namespace app
 
 // Draw a title bar with the battery level at the right. Returns the y below it.

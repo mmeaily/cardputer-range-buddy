@@ -31,6 +31,8 @@ void help() {
     Serial.println("  cat <path>           print an SD file");
     Serial.println("  time <unix_seconds>  set the clock for log timestamps");
     Serial.println("  beep                 test beep");
+    Serial.println("  key <k> [k...]       press keys: a char, or up down left right enter esc tab del space");
+    Serial.println("  shot                 dump the screen: 'SHOT w h' line, then w*h RGB565 big-endian bytes");
     Serial.println("  restart");
 }
 
@@ -117,6 +119,52 @@ void run(String cmd) {
         }
     } else if (verb == "beep") {
         audio::beep((uint16_t)g_settings.timer.beepHz, (uint16_t)g_settings.timer.beepMs, false);
+    } else if (verb == "key") {
+        int from = 0;
+        while (from < (int)arg.length()) {
+            int to = arg.indexOf(' ', from);
+            if (to < 0) to = arg.length();
+            const String t = arg.substring(from, to);
+            from = to + 1;
+            if (!t.length()) continue;
+            Key k;
+            if (t == "up") k.up = true;
+            else if (t == "down") k.down = true;
+            else if (t == "left") k.left = true;
+            else if (t == "right") k.right = true;
+            else if (t == "enter") k.enter = true;
+            else if (t == "esc") k.esc = true;
+            else if (t == "tab") k.tab = true;
+            else if (t == "del") k.del = true;
+            else if (t == "space") k.space = true;
+            else if (t.length() == 1) k.ch = t[0];
+            else continue;
+            app::injectKey(k);
+        }
+        Serial.println("ok");
+    } else if (verb == "shot") {
+        M5Canvas* c = app::canvas();
+        if (!c || !c->getBuffer()) {
+            Serial.println("no frame");
+            return;
+        }
+        const int w = c->width(), h = c->height();
+        Serial.printf("SHOT %d %d\n", w, h);
+        const uint8_t* p = (const uint8_t*)c->getBuffer();
+        const size_t n = (size_t)w * h * 2;
+        // USB CDC drops bytes when its TX buffer overflows: wait for room before each chunk.
+        size_t i = 0;
+        const uint32_t t0 = millis();
+        while (i < n && millis() - t0 < 4000) {
+            const int room = Serial.availableForWrite();
+            if (room < 64) {
+                delay(1);
+                continue;
+            }
+            const size_t len = n - i < (size_t)room ? n - i : (size_t)room;
+            i += Serial.write(p + i, len);
+        }
+        Serial.flush();
     } else if (verb == "restart") {
         ESP.restart();
     } else {

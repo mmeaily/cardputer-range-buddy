@@ -335,8 +335,8 @@ protected:
         char b[40];
         c.setFont(&fonts::Font4);
         c.setTextColor(range_ > 0 ? theme::accent : theme::dim);
-        snprintf(b, sizeof(b), range_ > 0 ? "%.0f %s" : "-- %s", toDisplay(FK::RangeLen, range_), unitLabel(FK::RangeLen));
-        if (range_ <= 0) snprintf(b, sizeof(b), "-- %s", unitLabel(FK::RangeLen));
+        if (range_ > 0) snprintf(b, sizeof(b), "%.0f %s", toDisplay(FK::RangeLen, range_), unitLabel(FK::RangeLen));
+        else snprintf(b, sizeof(b), "-- %s", unitLabel(FK::RangeLen));
         c.drawString(b, 4, y);
         c.setFont(&fonts::Font2);
         if (g_settings.sfp) {

@@ -6,7 +6,11 @@ Roadmap and research: `docs/PLAN.md`. User-facing keys/limits: `README.md`.
 
 ## Commands
 - Build: `python -m platformio run -e cardputer` (there is no `pio` on PATH; always use `python -m platformio`)
-- Flash: `python -m platformio run -e cardputer -t upload`
+- Flash: `python -m platformio run -e cardputer -t upload`. If that fails with "Wrong boot mode (0x2b)", or the screen
+  stays frozen afterwards (chip left in ROM download mode), use `python tools/flash.py [PORT]` (esptool write +
+  RTC-watchdog boot; `--boot-only` just boots). Don't pulse RTS/DTR yourself on COM10: it lands in download mode.
+- Device check over serial: `version` via pyserial on COM10 (115200). `key ...` injects keys, `shot` dumps the frame;
+  `python tools/screenshots.py` regenerates `docs/screenshots/`.
 - Core tests: `cmd /c tools\host_test.cmd` (run from PowerShell). Builds `test/test_core` with MSVC (VS 2019 Build
   Tools via vswhere) and `tools/unity_shim/unity.h`. No host gcc is installed, so `pio test -e native` does not work here.
 
@@ -49,10 +53,18 @@ Roadmap and research: `docs/PLAN.md`. User-facing keys/limits: `README.md`.
   the revealed one (screens re-apply settings there).
 - Display rotation: M5GFX ≥0.3 already applies the ADV panel's rotation offset, so do NOT call `setRotation(1)` like
   the official M5Cardputer examples. `main.cpp` flips rotation only if width < height.
-- Home is a 3×2 tile grid with vector icons drawn from primitives (`drawIcon` in `screen_misc.cpp`); no bitmaps.
+- Home is a 4×2 tile grid with vector icons drawn from primitives (`drawIcon` in `screen_misc.cpp`); no bitmaps.
 - Draw only into the full-screen `M5Canvas` passed to `draw()`; `app::loop` pushes it at ≤30 fps.
 - Keep hot loops in `float` (S3 FPU is single-precision).
 - IMU axis signs in `imuAngles()` are unverified on hardware.
+- The internal I2C bus (TCA8418 keyboard, ES8311, BMI270) is shared by core 0 (audio) and core 1 (UI) and M5's I2C
+  class has no locking: wrap EVERY In_I2C / M5.Imu / M5.Speaker|Mic begin/end call in `audio::I2CGuard`. A collision
+  corrupts a keyboard read and the keyboard goes dead (its INT edge is lost); `keyboardWatchdog()` in main.cpp re-arms it.
+- The ES8311 is not reset with the ESP32 and M5Unified's ADV "speaker off" writes nothing: a DAC left on hums.
+  `es8311PowerDown()` (full standby) runs at boot and after every beep/clip; keep it that way.
+- Never pick a printf format with a ternary when the argument lists differ (`x ? "%.0f %s" : "-- %s"` crashed the
+  rangefinder: %s read a double).
+- `enableLoopWDT()` is on: nothing in `loop()` may block for 5 s.
 
 ## Testing expectations
 - Any change in `lib/rb_core` needs a passing `tools\host_test.cmd`; add tests in `test/test_core/test_main.cpp`

@@ -11,6 +11,13 @@
 
 namespace audio {
 
+static SemaphoreHandle_t i2cMutex() {
+    static SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();
+    return m;
+}
+void i2cLock() { xSemaphoreTakeRecursive(i2cMutex(), portMAX_DELAY); }
+void i2cUnlock() { xSemaphoreGiveRecursive(i2cMutex()); }
+
 namespace {
 
 // ---------------------------------------------------------------- shared state
@@ -144,13 +151,23 @@ bool es8311InitDuplex() {
     return true;
 }
 
+// Full standby: mute and power down the DAC and its output driver as well as the analog
+// section. M5Unified's ADV "speaker off" writes nothing, and the codec is NOT reset with the
+// ESP32, so without this a DAC left on (e.g. across a reset) hums through the amplifier.
+// Only touches registers that both M5Unified's enable sequences and es8311InitDuplex rewrite.
 void es8311PowerDown() {
-    es8311Write(0x0D, 0xFC);
-    es8311Write(0x0E, 0x6A);
-    es8311Write(0x00, 0x00);
+    I2CGuard bus;
+    es8311Write(0x32, 0x00);   // DAC volume: mute
+    es8311Write(0x17, 0x00);   // ADC volume: mute
+    es8311Write(0x13, 0x00);   // HP drive output off
+    es8311Write(0x12, 0x02);   // DAC power down
+    es8311Write(0x0D, 0xFC);   // analog power down
+    es8311Write(0x0E, 0x6A);   // PGA / ADC modulator off
+    es8311Write(0x00, 0x00);   // CSM power down
 }
 
 bool duplexStart() {
+    I2CGuard bus;
     M5.Speaker.end();
     M5.Mic.end();
     i2s_config_t cfg = {};
@@ -180,6 +197,7 @@ bool duplexStart() {
 }
 
 void duplexStop() {
+    I2CGuard bus;
     es8311PowerDown();
     i2s_driver_uninstall(kPort);
 }
@@ -359,16 +377,24 @@ void compatLoop() {
         BeepReq req;
         if (xQueueReceive(s_beeps, &req, 0) == pdTRUE) {
             if (micOn) {
+                I2CGuard bus;
                 M5.Mic.end();
                 micOn = false;
                 s_micOn = false;
             }
-            M5.Speaker.begin();
-            M5.Speaker.setVolume(s_volume.load());
+            {
+                I2CGuard bus;
+                M5.Speaker.begin();
+                M5.Speaker.setVolume(s_volume.load());
+            }
             if (req.clip) {
                 M5.Speaker.playRaw(req.clip, req.clipN, req.clipRate, false, 1, 0);
                 while (M5.Speaker.isPlaying()) vTaskDelay(1);
-                M5.Speaker.end();
+                {
+                    I2CGuard bus;
+                    M5.Speaker.end();
+                    es8311PowerDown();
+                }
                 free(req.clip);
                 post(EventType::ClipDone, esp_timer_get_time());
                 continue;
@@ -377,13 +403,20 @@ void compatLoop() {
             M5.Speaker.tone(req.hz, req.ms);
             if (req.report) post(EventType::BeepStarted, t);
             while (M5.Speaker.isPlaying()) vTaskDelay(1);
-            M5.Speaker.end();
+            {
+                I2CGuard bus;
+                M5.Speaker.end();
+                es8311PowerDown();
+            }
             post(EventType::BeepDone, esp_timer_get_time());
             continue;
         }
         const bool want = s_wantListen.load();
         if (want && !micOn) {
-            M5.Mic.begin();
+            {
+                I2CGuard bus;
+                M5.Mic.begin();
+            }
             anchorUs = esp_timer_get_time();
             queued = 0;
             s_det.reset();
@@ -397,6 +430,7 @@ void compatLoop() {
             micOn = true;
             s_micOn = true;
         } else if (!want && micOn) {
+            I2CGuard bus;
             M5.Mic.end();
             micOn = false;
             s_micOn = false;
@@ -434,8 +468,12 @@ void begin(Engine preferred) {
     s_beeps = xQueueCreate(4, sizeof(BeepReq));
     s_recBuf = xStreamBufferCreate(32 * 1024, 1);
     s_engine = (uint8_t)preferred;
-    M5.Speaker.end();
-    M5.Mic.end();
+    {
+        I2CGuard bus;
+        M5.Speaker.end();
+        M5.Mic.end();
+        es8311PowerDown();   // the codec keeps its state across ESP32 resets
+    }
     xTaskCreatePinnedToCore(audioTask, "audio", 6144, nullptr, configMAX_PRIORITIES - 2, nullptr, 0);
     xTaskCreatePinnedToCore(recorderTask, "wavrec", 4096, nullptr, 1, nullptr, 1);
 }

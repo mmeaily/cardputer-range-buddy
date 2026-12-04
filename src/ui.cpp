@@ -70,6 +70,16 @@ bool s_dimmed = false;
 bool s_lowBatWarned = false;
 uint32_t s_lastBatCheck = 0;
 const char* s_help = nullptr;   // help overlay text while shown
+M5Canvas* s_canvas = nullptr;
+Key s_injected[16];
+uint8_t s_injHead = 0, s_injTail = 0;
+
+bool popInjected(Key& k) {
+    if (s_injHead == s_injTail) return false;
+    k = s_injected[s_injTail];
+    s_injTail = (s_injTail + 1) % 16;
+    return true;
+}
 
 void drawHelp(M5Canvas& c, const char* text) {
     c.fillRoundRect(4, 4, 232, 127, 6, theme::sel);
@@ -118,6 +128,14 @@ void replace(Screen* s) {
 Screen* top() { return s_stack.empty() ? nullptr : s_stack.back(); }
 void invalidate() { s_dirty = true; }
 
+void injectKey(const Key& k) {
+    const uint8_t next = (s_injHead + 1) % 16;
+    if (next == s_injTail) return;   // full
+    s_injected[s_injHead] = k;
+    s_injHead = next;
+}
+M5Canvas* canvas() { return s_canvas; }
+
 void setToast(const char* m) {
     strncpy(s_toast, m, sizeof(s_toast) - 1);
     s_toastUntil = millis() + 1500;
@@ -127,9 +145,10 @@ void setToast(const char* m) {
 void loop(M5Canvas& c) {
     Screen* s = top();
     if (!s) return;
+    s_canvas = &c;
     Key k;
     const uint32_t t0 = millis();
-    if (readKey(k)) {
+    if (readKey(k) || popInjected(k)) {
         s_lastInput = t0;
         if (s_dimmed) {   // first key only wakes the screen
             s_dimmed = false;

@@ -13,8 +13,11 @@
 
 void imuAngles(float& pitchDeg, float& rollDeg) {
     float ax = 0, ay = 0, az = 0;
-    M5.Imu.update();
-    M5.Imu.getAccel(&ax, &ay, &az);
+    {
+        audio::I2CGuard bus;
+        M5.Imu.update();
+        M5.Imu.getAccel(&ax, &ay, &az);
+    }
     // Pitch along the device's long (X) edge, roll about it. Verify signs on hardware;
     // offsets come from the Level screen's zero function.
     pitchDeg = rb::radToDeg(atan2f(ax, sqrtf(ay * ay + az * az))) - g_settings.imuPitchOffsetDeg;

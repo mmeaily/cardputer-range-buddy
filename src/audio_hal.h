@@ -11,6 +11,18 @@
 
 namespace audio {
 
+// The internal I2C bus (keyboard TCA8418, ES8311, IMU) is shared by the audio task on core 0
+// and the UI loop on core 1. M5's I2C class has no locking, so EVERY access must hold this
+// (recursive) lock. A collision corrupts a keyboard read and leaves the keyboard dead.
+void i2cLock();
+void i2cUnlock();
+struct I2CGuard {
+    I2CGuard() { i2cLock(); }
+    ~I2CGuard() { i2cUnlock(); }
+    I2CGuard(const I2CGuard&) = delete;
+    I2CGuard& operator=(const I2CGuard&) = delete;
+};
+
 constexpr uint32_t kSampleRate = 24000;
 constexpr uint32_t kBlock = 240;          // 10 ms blocks
 
