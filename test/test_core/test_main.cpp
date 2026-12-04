@@ -376,6 +376,33 @@ void test_mpbr_and_twist() {
     TEST_ASSERT_FLOAT_WITHIN(0.02f, 1.5f, s.stabilityFactor(Atmosphere()));
 }
 
+void test_two_zone_wind() {
+    Solver s(rifle308(), load308(), Atmosphere());
+    ShotConditions one;
+    one.useSpinDrift = false;
+    one.useAeroJump = false;
+    one.windSpeedMps = 4.4704f;
+    one.windClock = 3;
+    const float r = 600 * kMetersPerYard;
+    const float w1 = s.solveAt(one, r).windRad;
+    // Zone 2 identical to zone 1 -> same answer
+    ShotConditions same = one;
+    same.windSplitM = 300;
+    same.wind2SpeedMps = one.windSpeedMps;
+    same.wind2Clock = 3;
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, w1, s.solveAt(same, r).windRad);
+    // Calm far zone -> less drift than full-range wind, but still some
+    ShotConditions nearOnly = same;
+    nearOnly.wind2SpeedMps = 0;
+    const float wn = s.solveAt(nearOnly, r).windRad;
+    TEST_ASSERT_TRUE(fabsf(wn) < fabsf(w1) && fabsf(wn) > 0.2f * fabsf(w1));
+    // Drift from the two zones adds up (approximately) to the full-range drift
+    ShotConditions farOnly = same;
+    farOnly.windSpeedMps = 0;
+    TEST_ASSERT_TRUE(fabsf(wn) > 0.0f && fabsf(s.solveAt(farOnly, r).windRad) > 0.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.02f * fabsf(w1), w1, wn + s.solveAt(farOnly, r).windRad);
+}
+
 // ------------------------------------------------------------------ presets
 
 void test_presets_sane_and_solvable() {
@@ -726,6 +753,7 @@ int main(int, char**) {
     RUN_TEST(test_custom_drag_model_matches_g7_equivalent);
     RUN_TEST(test_tools_ranging_lead_cant_clicks);
     RUN_TEST(test_mpbr_and_twist);
+    RUN_TEST(test_two_zone_wind);
     RUN_TEST(test_presets_sane_and_solvable);
     RUN_TEST(test_presets_grouped_by_caliber);
     RUN_TEST(test_detector_finds_shots_with_correct_onsets);

@@ -23,7 +23,8 @@ void settingsLoad() {
         g_settings = tmp;
     } else if ((tmp.version == 2 && n == offsetof(Settings, zeroAtmoCurrent)) ||
                (tmp.version == 3 && n == offsetof(Settings, aeroJump)) ||
-               (tmp.version == 4 && n == offsetof(Settings, audioEngine))) {
+               (tmp.version == 4 && n == offsetof(Settings, audioEngine)) ||
+               (tmp.version == 5 && n == offsetof(Settings, profileExt))) {
         // Older blob: newer fields were appended, so they keep their defaults.
         // The pre-v4 default wind (10 mph @ 3) was a demo value; clear it if untouched.
         if (tmp.env.windMps == 4.4704f) tmp.env.windMps = 0.0f;
@@ -68,6 +69,14 @@ rb::Load buildLoad(const Profile& p) {
     l.mvMps = p.mvMps;
     l.mvTempK = p.mvTempK;
     l.mvTempSens = p.mvTempSens;
+    // Advanced data lives next to the working profile.
+    const ProfileExt& x = g_settings.profileExt;
+    l.bcN = (uint8_t)(x.bcN < 0 ? 0 : (x.bcN > rb::Load::kMaxBands ? rb::Load::kMaxBands : x.bcN));
+    for (int i = 0; i < l.bcN; ++i) { l.bcVel[i] = x.bcVel[i]; l.bcVal[i] = x.bcVal[i]; }
+    l.dsfN = (uint8_t)(x.dsfN < 0 ? 0 : (x.dsfN > rb::Load::kMaxDsf ? rb::Load::kMaxDsf : x.dsfN));
+    for (int i = 0; i < l.dsfN; ++i) { l.dsfMach[i] = x.dsfMach[i]; l.dsfFactor[i] = x.dsfFactor[i]; }
+    l.mvTabN = (uint8_t)(x.mvTabN < 0 ? 0 : (x.mvTabN > rb::Load::kMaxMvTab ? rb::Load::kMaxMvTab : x.mvTabN));
+    for (int i = 0; i < l.mvTabN; ++i) { l.mvTabK[i] = x.mvTabK[i]; l.mvTabMps[i] = x.mvTabMps[i]; }
     return l;
 }
 
@@ -99,6 +108,11 @@ rb::ShotConditions buildConditions(const Environment& e) {
     c.useCoriolis = e.coriolis != 0;
     c.useSpinDrift = e.spinDrift != 0;
     c.useAeroJump = g_settings.aeroJump != 0;
+    if (g_settings.windZones) {
+        c.windSplitM = g_settings.windSplitM;
+        c.wind2SpeedMps = g_settings.wind2Mps;
+        c.wind2Clock = g_settings.wind2Clock;
+    }
     return c;
 }
 

@@ -28,6 +28,28 @@ struct Profile {
     float zeroHumidity = 0.0f;
 };
 
+// Advanced load data (velocity-banded BC, drag scale factors, MV-temperature table).
+struct ProfileExt {
+    int32_t bcN = 0;
+    float bcVel[5] = {0};      // m/s, descending
+    float bcVal[5] = {0};
+    int32_t dsfN = 0;
+    float dsfMach[6] = {0};    // ascending
+    float dsfFactor[6] = {0};
+    int32_t mvTabN = 0;
+    float mvTabK[5] = {0};     // ascending
+    float mvTabMps[5] = {0};
+};
+
+// Saved target (stage card entry).
+struct Target {
+    char name[12] = "";
+    float rangeM = 0;
+    float lookDeg = 0;
+    float sizeM = 0;           // for reference / ranging
+};
+constexpr int kMaxTargets = 10;
+
 struct Environment {
     float tempK = 288.15f;
     float pressPa = 101325.0f;
@@ -65,7 +87,7 @@ struct TimerSettings {
 
 struct Settings {
     uint32_t magic = 0x52424459;  // "RBDY"
-    uint16_t version = 5;   // bump on any layout change of the persisted structs
+    uint16_t version = 6;   // bump on any layout change of the persisted structs
     int32_t imperial = 1;
     int32_t brightness = 180;
     float imuPitchOffsetDeg = 0.0f;
@@ -92,6 +114,24 @@ struct Settings {
     int32_t cantCorrection = 0;       // show IMU cant correction on the solution screen
     int32_t powerFactor = 0;          // USPSA: 0 = minor, 1 = major
     int32_t lastDrill = 0;
+    // ---- v6 additions ----
+    ProfileExt profileExt;
+    int32_t activeProfile = -1;       // profile slot the working profile came from (-1 = none)
+    char profileName[20] = "My rifle";
+    Target targets[kMaxTargets];
+    int32_t targetCount = 0;
+    int32_t windZones = 0;            // 0 = one wind, 1 = two zones
+    float windSplitM = 274.32f;       // 300 yd
+    float wind2Mps = 0.0f;
+    float wind2Clock = 3.0f;
+    float gustMps = 0.0f;             // gust bracket (+/-)
+    int32_t reticle = 0;              // 0 = mil grid, 1 = MOA grid
+    int32_t sfp = 0;                  // second focal plane scope
+    float sfpTrueMag = 10.0f;         // magnification where the reticle is true
+    float currentMag = 10.0f;
+    float minEnergyJ = 0.0f;          // hunting thresholds (0 = off)
+    float minVelMps = 0.0f;
+    float vitalM = 0.2032f;           // MPBR vital zone, 8"
 };
 
 extern Settings g_settings;

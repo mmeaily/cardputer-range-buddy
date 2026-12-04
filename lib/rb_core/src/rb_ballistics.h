@@ -86,6 +86,11 @@ struct ShotConditions {
     bool  useCoriolis    = false;
     bool  useSpinDrift   = true;
     bool  useAeroJump    = true;     // vertical deflection from crosswind (Litz)
+    // Optional second wind zone: beyond `windSplitM` (along the line of sight) the wind is
+    // wind2SpeedMps from wind2Clock. windSplitM = 0 -> single zone. Aero jump uses zone 1.
+    float windSplitM     = 0.0f;
+    float wind2SpeedMps  = 0.0f;
+    float wind2Clock     = 3.0f;
 };
 
 struct TrajectoryPoint {

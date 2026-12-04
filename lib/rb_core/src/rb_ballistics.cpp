@@ -196,10 +196,14 @@ size_t Solver::integrate(float boreAngle, const ShotConditions& c, const float* 
 
     // Frame: x along line of sight, y perpendicular up, z right.
     const Vec3 grav = {-kG * sinf(c.lookAngleRad), -kG * cosf(c.lookAngleRad), 0.0f};
-    Vec3 wind = {0, 0, 0};
+    Vec3 wind = {0, 0, 0}, wind1 = {0, 0, 0}, wind2 = {0, 0, 0};
+    const bool twoZones = !zeroing && c.windSplitM > 0.0f;
     if (!zeroing) {
         const float phi = degToRad(c.windClock * 30.0f);
-        wind = {-c.windSpeedMps * cosf(phi), 0.0f, -c.windSpeedMps * sinf(phi)};
+        wind1 = {-c.windSpeedMps * cosf(phi), 0.0f, -c.windSpeedMps * sinf(phi)};
+        const float phi2 = degToRad(c.wind2Clock * 30.0f);
+        wind2 = {-c.wind2SpeedMps * cosf(phi2), 0.0f, -c.wind2SpeedMps * sinf(phi2)};
+        wind = wind1;
     }
     Vec3 omega = {0, 0, 0};
     if (!zeroing && c.useCoriolis) {
@@ -243,6 +247,7 @@ size_t Solver::integrate(float boreAngle, const ShotConditions& c, const float* 
 
     while (idx < n && t < opt_.maxTimeS) {
         // RK4 step on (p, v)
+        if (twoZones) wind = p.x >= c.windSplitM ? wind2 : wind1;
         const Vec3 k1v = accel(v);
         const Vec3 k1p = v;
         const Vec3 v2 = v + k1v * (dt * 0.5f);

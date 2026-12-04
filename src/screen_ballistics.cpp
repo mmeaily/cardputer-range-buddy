@@ -3,7 +3,10 @@
 
 #include <string.h>
 
+#include "ballistics_common.h"
+#include "profile_store.h"
 #include "rb_ballistics.h"
+#include "rb_tools.h"
 #include "rb_presets.h"
 #include "rb_units.h"
 #include "screens.h"
@@ -11,13 +14,25 @@
 #include "storage.h"
 
 namespace {
-
 bool s_dirty = true;
-void markDirty() { s_dirty = true; }
+}  // namespace
 
+namespace bal {
+void markDirty() { s_dirty = true; }
 bool useMoa() { return g_settings.profile.clickUnit == 1; }
 float angleOut(float rad) { return useMoa() ? rb::radToMoa(rad) : rb::radToMil(rad); }
+float angleIn(float v) { return useMoa() ? rb::moaToRad(v) : rb::milToRad(v); }
 const char* angleUnit() { return useMoa() ? "MOA" : "MIL"; }
+float clickRad() {
+    const float c = g_settings.profile.clickValue > 0 ? g_settings.profile.clickValue : 0.1f;
+    return angleIn(c);
+}
+void clicksText(long clicks, char* out, size_t n) {
+    const long a = clicks < 0 ? -clicks : clicks;
+    const long per = g_settings.clicksPerRev;
+    if (per > 0 && a >= per) snprintf(out, n, "%ldr+%ld", a / per, a % per);
+    else snprintf(out, n, "%ld", a);
+}
 
 rb::Solver makeSolver() {
     const Profile& p = g_settings.profile;
@@ -26,6 +41,14 @@ rb::Solver makeSolver() {
     const rb::Atmosphere zeroAtmo = g_settings.zeroAtmoCurrent ? buildAtmo(g_settings.env) : buildZeroAtmo(p);
     return rb::Solver(buildRifle(p), buildLoad(p), zeroAtmo);
 }
+}  // namespace bal
+
+namespace {
+using bal::angleOut;
+using bal::angleUnit;
+using bal::makeSolver;
+using bal::markDirty;
+using bal::useMoa;
 
 // ---------------------------------------------------------------- forms
 
@@ -51,7 +74,15 @@ void onProfileChange() {
     if (!same) strncpy(p.loadName, "Custom load", sizeof(p.loadName));
 }
 
-FormScreen s_profileForm(g_settings.profile.loadName, onProfileChange);
+class ProfileFormScreen : public FormScreen {
+public:
+    using FormScreen::FormScreen;
+    void onExit() override {
+        FormScreen::onExit();
+        profiles::syncActive();   // keep the active slot in step with edits
+    }
+};
+ProfileFormScreen s_profileForm(g_settings.profile.loadName, onProfileChange);
 FormScreen s_envForm("ENVIRONMENT", markDirty);
 
 Screen* profileForm() {
@@ -201,7 +232,9 @@ private:
         p.mvMps = l.mvMps;
         p.mvTempK = l.mvTempK;
         p.mvTempSens = l.mvTempSens;
+        g_settings.profileExt = ProfileExt();   // advanced data belonged to the old load
         settingsSave();
+        profiles::syncActive();
         s_dirty = true;
         toast("Load selected");
     }
@@ -293,6 +326,7 @@ public:
     }
 
     void onEnter() override { s_dirty = true; }
+    bool live() const override { return g_settings.cantCorrection != 0; }
 
     void onKey(const Key& k) override {
         bool changed = false;
@@ -305,6 +339,11 @@ public:
             case 'e': app::push(envForm()); return;
             case 'p': app::push(profileForm()); return;
             case 'l': app::push(&s_library); return;
+            case 't': app::push(bal::toolsMenu()); return;
+            case 'r': app::push(bal::reticleScreen()); return;
+            case 'g': app::push(bal::targetsScreen()); return;
+            case 'w': app::push(bal::windScreen()); return;
+            case 'f': app::push(bal::profilesScreen()); return;
             case 'z': {   // jump straight to the zero range
                 Screen* f = profileForm();
                 s_profileForm.form.selected = 0;
@@ -325,6 +364,13 @@ public:
     }
 
     void update() override {
+        if (g_settings.cantCorrection && millis() - lastImu_ > 200) {
+            lastImu_ = millis();
+            float pitch, roll;
+            imuAngles(pitch, roll);
+            cantDeg_ = roll;
+            app::invalidate();
+        }
         if (!s_dirty) return;
         s_dirty = false;
         const Environment& e = g_settings.env;
@@ -338,7 +384,8 @@ public:
 
     void draw(M5Canvas& c) override {
         char buf[48];
-        drawHeader(c, g_settings.profile.loadName, angleUnit());
+        drawHeader(c, g_settings.activeProfile >= 0 ? g_settings.profileName : g_settings.profile.loadName,
+                   angleUnit());
         form_.draw(c, 0, 18, 122, 64);
 
         const Profile& p = g_settings.profile;
@@ -362,12 +409,33 @@ public:
         c.setFont(&fonts::Font2);
         c.setTextColor(theme::dim);
         if (reached) {
-            snprintf(buf, sizeof(buf), "%ld / %ld clicks", lroundf(fabsf(elev) / click), lroundf(fabsf(wind) / click));
+            char ce[16], cw[16];
+            bal::clicksText(lroundf(fabsf(elev) / click), ce, sizeof(ce));
+            bal::clicksText(lroundf(fabsf(wind) / click), cw, sizeof(cw));
+            snprintf(buf, sizeof(buf), "%s / %s clk", ce, cw);
             c.drawString(buf, 128, 72);
+            // Gust bracket on the wind value
+            if (g_settings.gustMps > 0 && g_settings.env.windMps > 0) {
+                const float f = g_settings.gustMps / g_settings.env.windMps;
+                snprintf(buf, sizeof(buf), "+/-%.1f", fabsf(wind) * f);
+                c.setTextColor(theme::accent);
+                c.drawString(buf, 200, 50);
+                c.setTextColor(theme::dim);
+            }
         }
 
-        c.setTextColor(theme::fg);
-        if (reached) {
+        // Hunting thresholds: velocity / energy below the minimum turns the line red.
+        const bool weak = reached && ((g_settings.minVelMps > 0 && tp_.velocityMps < g_settings.minVelMps) ||
+                                      (g_settings.minEnergyJ > 0 && tp_.energyJ < g_settings.minEnergyJ));
+        c.setTextColor(weak ? theme::bad : theme::fg);
+        if (reached && g_settings.cantCorrection && fabsf(cantDeg_) >= 0.5f) {
+            float wErr, eErr;
+            rb::cantError(tp_.elevRad, rb::degToRad(cantDeg_), wErr, eErr);
+            // Rolled right (positive) -> the shot goes right and low: hold left / up.
+            const float hold = angleOut(wErr);
+            snprintf(buf, sizeof(buf), "CANT %+.1f deg  hold %c%.2f", cantDeg_, cantDeg_ > 0 ? 'L' : 'R', fabsf(hold));
+            c.setTextColor(fabsf(cantDeg_) > 2.0f ? theme::bad : theme::accent);
+        } else if (reached) {
             snprintf(buf, sizeof(buf), "TOF %.2fs  %.0f%s  M%.2f", tp_.timeS, toDisplay(FK::Velocity, tp_.velocityMps),
                      unitLabel(FK::Velocity), tp_.mach);
         } else {
@@ -380,13 +448,15 @@ public:
                  g_settings.zeroAtmoCurrent ? "" : "*", toDisplay(FK::Altitude, da_), unitLabel(FK::Altitude), sg_);
         c.drawString(buf, 4, 106);
         if (const char* hint = form_.editHint()) drawHint(c, hint);
-        else drawFooter(c, "l:lib p:rifle z:zero e:env d:dope i:ang");
+        else drawFooter(c, "t:tools l:lib p:rifle e:env d:dope r:ret");
     }
 
 private:
     FormView form_;
     rb::TrajectoryPoint tp_;
     float da_ = 0, sg_ = 0;
+    float cantDeg_ = 0;
+    uint32_t lastImu_ = 0;
 };
 
 BallisticsScreen* s_ball = nullptr;

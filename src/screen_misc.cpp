@@ -5,6 +5,7 @@
 #include <Preferences.h>
 
 #include "audio_hal.h"
+#include "backup.h"
 #include "screens.h"
 #include "settings.h"
 #include "storage.h"
@@ -142,6 +143,18 @@ void doFactoryReset() {
     if (p.begin("rbprof", false)) { p.clear(); p.end(); }
     ESP.restart();
 }
+void doBackup() { toast(backup::saveToSd() ? "Saved backup.json" : "No SD card"); }
+void doRestore() {
+    if (backup::loadFromSd()) {
+        theme::apply(g_settings.theme);
+        toast("Restored - restarting");
+        delay(800);
+        ESP.restart();
+    } else {
+        toast("No backup.json / bad file");
+    }
+}
+void askRestore() { confirm("Replace everything with backup.json?", doRestore); }
 void askFactoryReset() { confirm("Erase all settings, profiles, drills?", doFactoryReset); }
 
 Screen* infoScreen();
@@ -152,6 +165,8 @@ const MenuItem kSettingsItems[] = {
     {"Timer & audio", timerSettingsScreen},
     {"Ballistics options", ballOptForm},
     {"IMU level / zero", levelScreen},
+    {"Backup to SD", nullptr, doBackup},
+    {"Restore from SD", nullptr, askRestore},
     {"Factory reset", nullptr, askFactoryReset},
     {"About", infoScreen},
 };
