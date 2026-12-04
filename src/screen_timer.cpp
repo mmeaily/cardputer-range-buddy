@@ -376,6 +376,10 @@ public:
     void update() override {
         audio::Event e;
         while (audio::popEvent(e)) {
+            if (e.type == audio::EventType::ClipDone && voicePending_ > 0) {
+                if (--voicePending_ == 0) arm();
+                continue;
+            }
             if (e.type == audio::EventType::BeepStarted) {
                 const bool wasWaiting = eng_.state() == rb::TimerState::Waiting;
                 eng_.beepStarted(e.us);
@@ -449,7 +453,8 @@ public:
         c.setTextDatum(top_left);
         const char* status = "ENTER = start";
         uint16_t col = theme::dim;
-        if (st == rb::TimerState::Waiting) { status = "STANDBY"; col = theme::bad; }
+        if (voicePending_ > 0) { status = "MAKE READY"; col = theme::accent; }
+        else if (st == rb::TimerState::Waiting) { status = "STANDBY"; col = theme::bad; }
         else if (st == rb::TimerState::Listening) { status = "SHOOT"; col = theme::good; }
         else if (st == rb::TimerState::Done) { status = "DONE  ENT=again"; col = theme::accent; }
         c.setTextColor(col);
@@ -545,7 +550,8 @@ public:
 
 private:
     bool running() const {
-        return eng_.state() == rb::TimerState::Waiting || eng_.state() == rb::TimerState::Listening;
+        return voicePending_ > 0 || eng_.state() == rb::TimerState::Waiting ||
+               eng_.state() == rb::TimerState::Listening;
     }
 
     void applySettings() {
@@ -582,11 +588,33 @@ private:
             char path[48];
             if (storage::wavPath(path, sizeof(path), s_session, s_stringNo + 1)) audio::startRecording(path);
         }
+        // Range commands ("make ready", "standby") before the random delay, if the clips exist.
+        voicePending_ = 0;
+        if (g_settings.voiceCmds && eng_.config().mode != rb::StartMode::Spy) {
+            const char* clips[] = {"/rangebuddy/voice/ready.wav", "/rangebuddy/voice/standby.wav"};
+            for (const char* p : clips) {
+                uint32_t n = 0, rate = 0;
+                int16_t* pcm = storage::loadWav(p, n, rate);
+                if (pcm) {
+                    audio::playClip(pcm, n, rate);
+                    ++voicePending_;
+                }
+            }
+        }
+        if (voicePending_ == 0) arm();
+    }
+
+    void arm() {
         eng_.arm(esp_timer_get_time(), esp_random());
         audio::startListening();
     }
 
     void finish(bool interactive) {
+        if (voicePending_ > 0) {   // cancelled during the range commands
+            voicePending_ = 0;
+            audio::stopRecording();
+            return;
+        }
         const bool cancelled = eng_.state() == rb::TimerState::Waiting;
         eng_.stop();
         audio::stopListening();
@@ -602,6 +630,7 @@ private:
     rb::StringResult results_[rb::kMaxDrillStrings];
     bool pendingLog_ = false;
     uint32_t flashUntil_ = 0;
+    int voicePending_ = 0;   // range-command clips still playing
 };
 
 TimerScreen s_timer;
@@ -1075,6 +1104,7 @@ Screen* timerSettingsScreen() {
         f.push_back(Field::integer("Auto-stop shots", &g_settings.autoStopShots, 0, 99));
         f.push_back(Field::integer("Auto-stop quiet", &g_settings.autoStopSilenceMs, 0, 60, FK::MsAsSec));
         f.push_back(Field::choice("Flash on beep", &g_settings.flashOnBeep, kOffOn, 2));
+        f.push_back(Field::choice("Voice commands", &g_settings.voiceCmds, kOffOn, 2));
         f.push_back(Field::integer("Sensitivity", &t.sensitivity, 1, 10));
         f.push_back(Field::integer("Echo delay ms", &t.echoMs, 20, 500));
         f.push_back(Field::integer("Beep Hz", &t.beepHz, 300, 6000));

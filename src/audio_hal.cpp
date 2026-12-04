@@ -20,6 +20,9 @@ struct BeepReq {
     uint16_t ms;
     bool report;
     bool duck;
+    int16_t* clip;      // non-null: play this PCM clip instead of a tone (freed after)
+    uint32_t clipN;
+    uint32_t clipRate;
 };
 
 QueueHandle_t s_events = nullptr;
@@ -189,6 +192,9 @@ bool duplexLoop() {
     int64_t anchorUs = 0;
     // beep state
     uint32_t beepLeft = 0, beepLen = 0, beepPos = 0;
+    int16_t* clip = nullptr;   // active clip (duplex output resamples it to kSampleRate)
+    uint32_t clipN = 0;
+    float clipStep = 1.0f;
     float phase = 0, dphase = 0, amp = 0;
     float ownBeepPeak = 0.3f;     // learned from start beeps
     bool learnPending = false;
@@ -226,7 +232,16 @@ bool duplexLoop() {
 
         // New beep request: it starts at the first frame of the block written next.
         BeepReq req;
-        if (beepLeft == 0 && xQueueReceive(s_beeps, &req, 0) == pdTRUE) {
+        if (beepLeft == 0 && xQueuePeek(s_beeps, &req, 0) == pdTRUE && req.clip) {
+            xQueueReceive(s_beeps, &req, 0);
+            clip = req.clip;
+            clipN = req.clipN;
+            clipStep = (float)req.clipRate / kSampleRate;
+            beepLen = beepLeft = (uint32_t)((float)clipN / clipStep);
+            beepPos = 0;
+            amp = s_volume.load() / 255.0f;
+            s_det.blankUntil(idx + 4 * kBlock + beepLen + kSampleRate * 30 / 1000);
+        } else if (beepLeft == 0 && xQueueReceive(s_beeps, &req, 0) == pdTRUE) {
             beepLen = beepLeft = (uint32_t)req.ms * kSampleRate / 1000u;
             beepPos = 0;
             phase = 0;
@@ -260,7 +275,17 @@ bool duplexLoop() {
         const uint32_t fade = kSampleRate * 5 / 1000;
         for (uint32_t i = 0; i < kBlock; ++i) {
             int16_t v = 0;
-            if (beepLeft > 0) {
+            if (clip && beepLeft > 0) {
+                uint32_t si = (uint32_t)(beepPos * clipStep);
+                if (si >= clipN) si = clipN - 1;
+                v = (int16_t)(clip[si] * amp);
+                ++beepPos;
+                if (--beepLeft == 0) {
+                    free(clip);
+                    clip = nullptr;
+                    post(EventType::ClipDone, esp_timer_get_time());
+                }
+            } else if (beepLeft > 0) {
                 float env = 1.0f;
                 if (beepPos < fade) env = (float)beepPos / fade;
                 else if (beepLeft < fade) env = (float)beepLeft / fade;
@@ -340,6 +365,14 @@ void compatLoop() {
             }
             M5.Speaker.begin();
             M5.Speaker.setVolume(s_volume.load());
+            if (req.clip) {
+                M5.Speaker.playRaw(req.clip, req.clipN, req.clipRate, false, 1, 0);
+                while (M5.Speaker.isPlaying()) vTaskDelay(1);
+                M5.Speaker.end();
+                free(req.clip);
+                post(EventType::ClipDone, esp_timer_get_time());
+                continue;
+            }
             const int64_t t = esp_timer_get_time();
             M5.Speaker.tone(req.hz, req.ms);
             if (req.report) post(EventType::BeepStarted, t);
@@ -425,8 +458,17 @@ void stopListening() { s_wantListen = false; }
 bool listening() { return s_micOn.load(); }
 
 void beep(uint16_t hz, uint16_t ms, bool report, bool duck) {
-    BeepReq r{hz, ms, report, duck};
+    BeepReq r{hz, ms, report, duck, nullptr, 0, 0};
     xQueueSend(s_beeps, &r, 0);
+}
+
+void playClip(int16_t* samples, uint32_t n, uint32_t rate) {
+    if (!samples || !n || !rate) {
+        free(samples);
+        return;
+    }
+    BeepReq r{0, 0, false, false, samples, n, rate};
+    if (xQueueSend(s_beeps, &r, 0) != pdTRUE) free(samples);
 }
 
 bool popEvent(Event& e) { return xQueueReceive(s_events, &e, 0) == pdTRUE; }

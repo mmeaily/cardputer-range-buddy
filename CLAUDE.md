@@ -15,15 +15,20 @@ Roadmap and research: `docs/PLAN.md`. User-facing keys/limits: `README.md`.
   - `rb_ballistics.*` 3-DOF point-mass RK4 solver, G1/G7 tables, atmosphere, spin drift/aero jump (Litz), Coriolis, MV truing
   - `rb_shot_detector.*` HPF → peak envelope vs noise floor → rise-ratio test → echo lockout; `blankUntil()` for beep/pop
   - `rb_timer.*` `TimerEngine` state machine (clock injected in µs) + `ShotString` stats
+  - `rb_drills.*` drill definitions, built-in library, scoring (Comstock/Virginia/Fixed/IDPA/Steel Challenge), split classes
+  - `rb_tools.*` ranging, lead, cant, zero clicks, turret turns, MPBR, twist; `rb_presets.*` also parses `bullets.csv`
   - `rb_units.h` conversions. **Everything in rb_core is SI**; unit conversion happens only in the UI (`ui.cpp` `toDisplay`/`fromDisplay`).
-- `src/` — device code: `main.cpp`, `audio_hal.*` (core-0 audio task), `settings.*` (NVS blob), `storage.*` (SD CSV),
-  `ui.*` (keys, screen stack, `FormView`), `screen_*.cpp`.
+- `src/` — device code: `main.cpp`, `audio_hal.*` (core-0 audio task: duplex ES8311 engine + compat fallback, clips,
+  WAV capture), `settings.*` (NVS blob), `profile_store.*` (8 profile slots, ns `rbprof`), `drill_store.*` (custom drills
+  + history, ns `rbdrills`), `backup.*` (JSON via field tables: add new Settings fields there too), `storage.*` (SD),
+  `companion.cpp` (Wi-Fi AP web app/OTA), `cli.*` (serial), `ui.*` (keys, screen stack, `FormView`, `MenuScreen`,
+  `TextInputScreen`, `confirm()`, help overlay, runtime `theme::`), `screen_*.cpp`, `ballistics_common.h` (shared solver helpers).
 
 ## Conventions / gotchas
-- Speaker and mic share I2S_NUM_1 in M5Unified: a beep stops the mic. Only `audio_hal.cpp` touches `M5.Mic`/`M5.Speaker`;
-  screens talk to it via `audio::beep()/startListening()/popEvent()`. Shot times = mic sample index anchored to
-  `esp_timer` at mic start + `latencyUs`. Don't use `millis()` for shot timing.
-- `audio_hal` uses 3 rotating buffers: after `record(buf[k])` returns, `buf[(k+1)%3]` is complete (FIFO by seq).
+- Audio: only `audio_hal.cpp` touches I2S/ES8311/`M5.Mic`/`M5.Speaker`; screens use `audio::beep()/playClip()/
+  startListening()/popEvent()`. Duplex engine: TX+RX on I2S_NUM_1, ES8311 over `M5.In_I2C` (0x18); beep start time is
+  detected acoustically in RX; par beeps "duck" the detector instead of blanking. Compat engine (M5Unified, mic off during
+  beeps) uses 3 rotating buffers: after `record(buf[k])` returns, `buf[(k+1)%3]` is complete. Don't use `millis()` for shot timing.
 - `Settings` is stored as a raw struct blob with `magic`/`version`. **Bump `Settings::version` whenever any of the
   persisted structs (`Settings`, `Profile`, `Environment`, `TimerSettings`) change layout**, or old blobs load as garbage.
   Prefer appending new fields at the END of `Settings` and adding a migration branch in `settingsLoad()` (see v2→v3).
@@ -37,6 +42,9 @@ Roadmap and research: `docs/PLAN.md`. User-facing keys/limits: `README.md`.
   typing a digit/`-` = new value. `` ` `` is Esc. Don't add single-key hotkeys on `;` `.` `,` `/`.
 - Presets: `lib/rb_core/src/rb_presets.cpp`. Names must be unique (the profile stores `loadName`) and calibers
   contiguous; `test_presets_*` enforce both. Only add data from the manufacturer's published figures.
+- Every screen should override `help()` (newline-separated lines) for the `?` overlay.
+- When editing C sources from a bash heredoc, `\n` inside Python strings has been turned into real newlines; use the
+  Write/Edit tools or a script file for code containing escapes.
 - Screens are static singletons; `app::push` does not call `onExit` on the covered screen, `app::pop` calls `onEnter` on
   the revealed one (screens re-apply settings there).
 - Display rotation: M5GFX ≥0.3 already applies the ADV panel's rotation offset, so do NOT call `setRotation(1)` like

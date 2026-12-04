@@ -15,7 +15,7 @@ constexpr uint32_t kSampleRate = 24000;
 constexpr uint32_t kBlock = 240;          // 10 ms blocks
 
 enum class Engine : uint8_t { Duplex = 0, Compat = 1 };
-enum class EventType : uint8_t { Shot, BeepStarted, BeepDone };
+enum class EventType : uint8_t { Shot, BeepStarted, BeepDone, ClipDone };
 struct Event {
     EventType type;
     int64_t us;      // esp_timer time base
@@ -38,6 +38,10 @@ bool listening();
 // `duck`: keep detecting during the beep, with the threshold raised above the beep's own level
 // (par beeps). Without it the detector is blanked for the beep (start beep).
 void beep(uint16_t hz, uint16_t ms, bool report, bool duck = false);
+
+// Play a 16-bit mono PCM clip (e.g. a voice command). The audio task takes ownership of the
+// malloc'd buffer and frees it after playback; posts ClipDone. Queued in order with beeps.
+void playClip(int16_t* samples, uint32_t n, uint32_t rate);
 
 bool popEvent(Event& e);
 rb::DetectorLevels levels();

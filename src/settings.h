@@ -87,7 +87,7 @@ struct TimerSettings {
 
 struct Settings {
     uint32_t magic = 0x52424459;  // "RBDY"
-    uint16_t version = 6;   // bump on any layout change of the persisted structs
+    uint16_t version = 7;   // bump on any layout change of the persisted structs
     int32_t imperial = 1;
     int32_t brightness = 180;
     float imuPitchOffsetDeg = 0.0f;
@@ -132,6 +132,11 @@ struct Settings {
     float minEnergyJ = 0.0f;          // hunting thresholds (0 = off)
     float minVelMps = 0.0f;
     float vitalM = 0.2032f;           // MPBR vital zone, 8"
+    // ---- v7 additions ----
+    int32_t voiceCmds = 0;            // play /rangebuddy/voice/ready.wav + standby.wav before the delay
+    float maxElev = 0.0f;             // turret elevation travel in the turret unit (0 = no warning)
+    char customRanges[64] = "";       // DOPE card range list in display units, e.g. "100,200,350,600"
+    int32_t dopeWindCols = 0;         // DOPE: 0 = velocity/TOF columns, 1 = wind holds for 3 speeds
 };
 
 extern Settings g_settings;

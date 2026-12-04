@@ -422,6 +422,38 @@ void test_bullet_csv_parse() {
     TEST_ASSERT_TRUE(!parseBulletCsv(".308,X,G1,0.45,168,0.308,1.2,99999", b));   // out of range
 }
 
+// Hornady 308 Win 168 gr ELD Match (item 80966), G1 .523 @ 2700 fps, standard atmosphere.
+// Published velocities: 2530 / 2367 / 2210 / 2058 / 1913 fps at 100..500 yd (G1 reference).
+void test_hornady_308_168_g1_reference() {
+    Load l;
+    l.model = DragModel::G1;
+    l.bc = 0.523f;
+    l.massKg = 168 * kKgPerGrain;
+    l.diameterM = 0.308f * kMetersPerInch;
+    l.lengthM = 1.215f * kMetersPerInch;
+    l.mvMps = 2700 * kMetersPerFoot;
+    Rifle r;
+    r.zeroRangeM = 200 * kMetersPerYard;
+    r.sightHeightM = 1.5f * kMetersPerInch;
+    Solver s(r, l, Atmosphere());
+    ShotConditions c;
+    c.useSpinDrift = false;
+    c.useAeroJump = false;
+    const float ref[5] = {2530, 2367, 2210, 2058, 1913};
+    for (int i = 0; i < 5; ++i) {
+        const TrajectoryPoint tp = s.solveAt(c, (i + 1) * 100 * kMetersPerYard);
+        const float fps = tp.velocityMps / kMetersPerFoot;
+        printf("308 168 ELD-M G1 @%d yd: %.0f fps (Hornady %.0f)\n", (i + 1) * 100, fps, ref[i]);
+        TEST_ASSERT_FLOAT_WITHIN(ref[i] * 0.01f, ref[i], fps);
+    }
+    // Published drop with a 200 yd zero: -8.2 in @300, -23.5 @400, -47.0 @500 (within ~5 %)
+    const float drop[3] = {-8.2f, -23.5f, -47.0f};
+    for (int i = 0; i < 3; ++i) {
+        const float d = s.solveAt(c, (i + 3) * 100 * kMetersPerYard).dropM / kMetersPerInch;
+        TEST_ASSERT_FLOAT_WITHIN(fabsf(drop[i]) * 0.05f + 0.3f, drop[i], d);
+    }
+}
+
 // ------------------------------------------------------------------ presets
 
 void test_presets_sane_and_solvable() {
@@ -773,6 +805,7 @@ int main(int, char**) {
     RUN_TEST(test_tools_ranging_lead_cant_clicks);
     RUN_TEST(test_mpbr_and_twist);
     RUN_TEST(test_two_zone_wind);
+    RUN_TEST(test_hornady_308_168_g1_reference);
     RUN_TEST(test_bullet_csv_parse);
     RUN_TEST(test_presets_sane_and_solvable);
     RUN_TEST(test_presets_grouped_by_caliber);

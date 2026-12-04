@@ -35,6 +35,53 @@ void timestamp(char* out, size_t n) {
     strftime(out, n, "%Y-%m-%dT%H:%M:%S", &tmv);
 }
 
+int16_t* loadWav(const char* path, uint32_t& n, uint32_t& rate, float maxSec) {
+    n = 0;
+    if (!s_ok || !SD.exists(path)) return nullptr;
+    File f = SD.open(path, FILE_READ);
+    if (!f) return nullptr;
+    uint8_t h[12];
+    if (f.read(h, 12) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
+        f.close();
+        return nullptr;
+    }
+    uint16_t fmt = 0, ch = 0, bits = 0;
+    rate = 0;
+    int16_t* out = nullptr;
+    while (f.available() >= 8) {
+        uint8_t c[8];
+        f.read(c, 8);
+        const uint32_t len = c[4] | (c[5] << 8) | (c[6] << 16) | ((uint32_t)c[7] << 24);
+        if (!memcmp(c, "fmt ", 4)) {
+            uint8_t b[16];
+            f.read(b, 16);
+            fmt = b[0] | (b[1] << 8);
+            ch = b[2] | (b[3] << 8);
+            rate = b[4] | (b[5] << 8) | (b[6] << 16) | ((uint32_t)b[7] << 24);
+            bits = b[14] | (b[15] << 8);
+            if (len > 16) f.seek(f.position() + len - 16);
+        } else if (!memcmp(c, "data", 4)) {
+            if (fmt != 1 || bits != 16 || ch < 1 || ch > 2 || rate < 4000 || rate > 48000) break;
+            uint32_t frames = len / (2u * ch);
+            const uint32_t cap = (uint32_t)(maxSec * rate);
+            if (frames > cap) frames = cap;
+            out = (int16_t*)malloc(frames * 2);
+            if (!out) break;
+            for (uint32_t i = 0; i < frames; ++i) {
+                int16_t s[2] = {0, 0};
+                f.read((uint8_t*)s, 2 * ch);
+                out[i] = s[0];
+            }
+            n = frames;
+            break;
+        } else {
+            f.seek(f.position() + len + (len & 1));
+        }
+    }
+    f.close();
+    return out;
+}
+
 size_t loadBullets(rb::CustomBullet* out, size_t max) {
     if (!s_ok) return 0;
     File f = SD.open("/rangebuddy/bullets.csv", FILE_READ);

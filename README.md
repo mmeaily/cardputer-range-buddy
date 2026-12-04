@@ -1,72 +1,124 @@
 # Range Buddy (M5Stack Cardputer-ADV)
 
-Pocket range companion: acoustic **shot timer** plus a **ballistic calculator**, running on the
-Cardputer-ADV (ESP32-S3, ES8311 mic/speaker, BMI270 IMU, 240×135 LCD, keyboard, microSD).
+Pocket range companion: acoustic **shot timer** with drills and scoring, dry-fire trainer, and a **ballistic
+calculator**, running on the Cardputer-ADV (ESP32-S3, ES8311 mic/speaker, BMI270 IMU, 240×135 LCD, keyboard,
+microSD). Version 0.5.0.
 
-The original plan is in [docs/PLAN.md](docs/PLAN.md); the gap analysis and release plan toward a full app is in [docs/ROADMAP.md](docs/ROADMAP.md).
+The original plan is in [docs/PLAN.md](docs/PLAN.md). The gap analysis and release plan, with the status of each
+item, is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Status: phase 0 + MVP (phase 1)
-- Shot timer: Instant / Fixed / Random start, Spy mode, up to 4 par beeps, live splits, string review, live
-  sensitivity (1–10), echo delay, level meter, and CSV log to SD (`/rangebuddy/strings.csv`).
-- Ballistics: 3-DOF point-mass RK4 solver with G1/G7, humid-air density, station or baro pressure, density
-  altitude, wind (clock), shot angle (typed or from the IMU), spin drift (Litz), aerodynamic jump, optional
-  Coriolis, MV temperature sensitivity, and a MIL/MOA + clicks readout. The DOPE card can be exported to SD
-  (`/rangebuddy/dope.csv`).
-- Bullet library: about 28 factory loads (Hornady, Federal/Sierra, Berger) from .22 LR to .338 Lapua, grouped by caliber.
-  Picking one fills in the drag model, BC, weight, diameter, length and factory MV. Editing any of those marks the profile
-  "Custom load". BCs and MVs are published factory figures; lengths are approximate. Verify them and chronograph your rifle.
-- Zero: set Zero range in the rifle form (`z`). With "Zero air = Current" (default) the zero range always needs 0.0
-  elevation and windage (with no wind), because spin drift at the zero is absorbed like a real windage zero. Choose "Custom"
-  and enter the temperature and pressure you zeroed in to model the zero shift between conditions; the solve screen then shows `Zero 100yd*`.
-- Level/inclinometer screen with zeroing.
-- Settings persist in NVS. Imperial or metric.
+Press **`?`** (or fn+h) on any screen for its keys.
 
-## Build / flash
+## Features
+**Shot timer**
+- Full-duplex audio. The mic keeps listening while beeps play: the ES8311 is driven directly on one I2S stream,
+  so shots under a par beep count. Time zero is found acoustically from the device's own start beep.
+- If the duplex path fails, the timer falls back to M5Unified ("compat" engine).
+- Start modes: Instant, Fixed, Random and Spy, with up to 4 par beeps.
+- Auto-stop after N shots, after silence, or at the par of a fixed-time drill.
+- White "GO" flash on the beep.
+- Optional voice range commands: `/rangebuddy/voice/ready.wav` and `standby.wav` play before the random delay.
+- Review and edit the string: delete false shots. Splits are labelled draw, transition or reload; the review shows the standard deviation.
+- Calibration: fire 3 shots to set the sensitivity. Detection presets for outdoor, indoor, rifle, rimfire and dry fire.
+- Drills: 22 built-in drills (Bill, El Prez, FAST, 5×5, Blake, all 8 Steel Challenge stages …) plus 8 custom drills.
+  Each string is scored after you enter its hits:
+  - Time, or time + penalties
+  - USPSA Comstock, Virginia Count or Fixed Time, Major/Minor
+  - IDPA points-down
+  - Steel Challenge: 30 s cap, worst string dropped
+- Drill results show your personal best, the recent trend and pass/fail.
+- Session statistics: first-shot mean, standard deviation and best, split averages, and a trend chart.
+- Optional WAV capture of each string.
+- Logs go to `strings.csv` and `drills.csv`, with timestamps once the clock is set.
+
+**Dry fire:** par loop, progressive par shift, cadence metronome and a reaction trainer. The mic stays off.
+
+**Ballistics**
+- Solver:
+  - 3-DOF point-mass RK4 with G1/G7
+  - Humid-air density, station or baro pressure, density altitude
+  - Spin drift and aero jump (Litz), Coriolis
+  - Two wind zones and a gust bracket
+- Load modelling:
+  - MV temperature sensitivity or an MV-temperature table
+  - Velocity-banded BCs, a DSF table (transonic truing), and custom drag model support in the core
+- 8 profile slots, plus a bullet library: 28 built-in loads and your own `bullets.csv` on SD.
+- Zeroing and truing:
+  - Zero in current or custom air
+  - Truing of MV or DSF
+  - Zeroing assistant (group offset to clicks) and zero conversion
+- Holds and ranging:
+  - Turret revolutions and a max-elevation warning
+  - Rangefinder (mil/MOA, SFP aware) and moving-target lead
+  - Reticle holdover view
+- Targets and range card:
+  - Saved targets and a stage card
+  - DOPE card with custom ranges and 5/10/15 wind columns, CSV export
+- Hunting and stability:
+  - MPBR with optimal zero, and hunting energy/velocity limits
+  - Miller stability with twist recommendation
+- Live IMU cant correction and IMU shot angle.
+
+**Platform**
+- Settings menu with display, units, timer and audio, ballistics options, backup/restore and factory reset.
+- Day and night (red) themes, auto-dim, and a low-battery warning.
+- JSON backup and restore on SD.
+- **Wi-Fi companion**: an AP with a per-session password. From a browser at http://192.168.4.1 you can edit the
+  JSON, download logs and WAVs, upload `bullets.csv`, flash firmware over the air, and set the clock.
+- USB serial CLI (115200 baud; type `help`).
+
+## Build / flash / release
 ```
 python -m platformio run -e cardputer            # build
 python -m platformio run -e cardputer -t upload  # flash (USB-C)
+python tools/make_release.py                     # dist/*-merged.bin (M5Burner, offset 0x0) + *-ota.bin (companion)
 ```
+GitHub Actions (`.github/workflows/release.yml`) builds on every push and attaches the binaries to `v*` tags.
 
 ## Tests
-The pure logic lives in `lib/rb_core` (solver, shot detector, timer engine) and has host unit tests in
-`test/test_core`:
+The pure logic lives in `lib/rb_core` (solver, field tools, drills and scoring, shot detector, timer engine, CSV
+parser) and has host unit tests in `test/test_core`:
 ```
 tools\host_test.cmd                 # MSVC (Visual Studio Build Tools), no gcc needed
 python -m platformio test -e native # needs host gcc/g++ on PATH
 ```
-The solver is checked against Hornady's published 6.5 CM 140 gr ELD-M data (within about 1% on velocity at
-500 and 1000 yd) and against the Didion lag-time wind rule.
+The solver is checked against Hornady's published data:
+- 6.5 CM 140 gr ELD-M (G7): within about 1% at 500 and 1000 yd.
+- .308 168 gr ELD Match (G1): velocities within 1% from 100 to 500 yd, and drops.
 
-## Keys
+It is also checked against the Didion lag-time wind rule.
+
+## SD card layout (`/rangebuddy`)
+| File | Content |
+|---|---|
+| `strings.csv`, `drills.csv` | Timer and drill logs |
+| `dope.csv` | Last exported DOPE card |
+| `backup.json` | Settings, profiles, targets, custom drills (Settings > Backup) |
+| `bullets.csv` | Your loads: `caliber,name,G1\|G7,bc,grains,diameter_in,length_in,mv_fps` |
+| `voice/ready.wav`, `voice/standby.wav` | Optional range commands (16-bit PCM, mono or stereo, ≤ 4 s) |
+| `wav/sNNN_NNN.wav` | Recorded strings (24 kHz mono) |
+
+## Main keys (`?` shows the rest)
 | Where | Key | Action |
 |---|---|---|
-| Everywhere | `` ` `` (or fn+`` ` ``) | Back / Esc |
-| Lists/forms | `;` / `.` (arrow keys, fn optional) or Tab | Up / down, always |
-| Forms | Enter, or type a digit / `-` | Enter edits the current value (typing replaces it, Del trims it). Typing starts a new value. While editing, `.` is a decimal point, Enter saves, `` ` `` cancels, `;` saves and moves up |
-| Forms (measurements) | Tab while editing | Switch that measurement between imperial and metric. It is remembered per kind (e.g. twist in inches while using metric), and the footer shows the hint |
-| Forms (choices) | Enter / Space / `,` `/` | Cycle the option |
-| Home (tiles) | arrows (bare `;` `.` `,` `/` work too), `1`–`6`, Enter | Select / open a tile |
+| Everywhere | `` ` `` | Back / Esc |
+| Everywhere | `?` or fn+h | Help for this screen |
+| Lists/forms | `;` `.` `,` `/` (fn optional) | Arrows |
+| Forms | Enter, or type a digit / `-` | Edit the value; Tab while editing switches imperial/metric |
+| Home | arrows, `1`–`8`, Enter | Open a tile |
 | Timer | Enter / Space | Start, or stop the string |
-| Timer | `m` | Cycle start mode |
-| Timer | `p` | Timer settings (delays, pars, beep, sensitivity, latency) |
-| Timer | `+` / `-` | Sensitivity |
-| Timer | `r` | Review the string |
-| Timer | `l` | Listen-only level meter (for tuning sensitivity) |
-| Ballistics | `l` | Bullet library: caliber, then factory load |
-| Ballistics | `e` / `p` / `d` | Environment / rifle and load profile / DOPE card |
-| Ballistics | `z` | Rifle form at Zero range |
-| Ballistics | `i` | Take the shot angle from the IMU |
-| DOPE | `s` | Save CSV to SD |
-| Level | `z` / `c` | Zero on a flat surface / clear offsets |
+| Timer | `m` `p` `c` `r` `h` `d` `+`/`-` | Mode, settings, calibrate, review/edit, session stats, drills, sensitivity |
+| Drills | Enter, `n`, `c`, `e`, `t`, Del | Run, new, copy, edit, rename, delete |
+| Hit entry | `a c d s m n p`, `0 1 3`, `f`, Del | USPSA / IDPA hits, all-A, undo |
+| Solver | `t` `f` `l` `p` `e` `d` `r` `g` `w` `i` | Tools, profiles, library, rifle, environment, DOPE, reticle, targets, wind, IMU angle |
+| DOPE | `s` `w` `c` | Save CSV, wind columns, custom ranges |
 
-## Known limitations (MVP)
-- On the Cardputer the speaker and mic share one I2S port in M5Unified, so the mic is **off while a beep
-  plays** (about 350 ms at the start, and during par beeps). Shot times are anchored to the mic sample
-  counter. The remaining fixed offset is adjustable as "Latency comp us" in Timer Settings; calibrate it
-  against a reference timer. Phase 2 plans a raw ES8311 full-duplex driver that removes this gap.
-- IMU axis signs are an assumption: check that the angle reads positive nose-up on your unit, and zero it
-  on a flat surface.
-- There is no RTC, so logs use session and string numbers rather than timestamps.
+## Known limitations
+- The full-duplex engine, timing accuracy, keyboard feel and display layouts were built without hardware
+  verification of every screen. Compare split times against a reference timer. The compat engine still needs "Latency comp us".
+- IMU axis signs (shot angle, cant direction) are an assumption: check them on your unit.
+- There is no RTC. The clock is set from the companion page or the `time` CLI command, and lasts until power-off.
+- Dry-fire settings are not persisted.
 
 ## Disclaimer
 The ballistic output is a calculated prediction. Confirm your DOPE on paper at known distances, and true

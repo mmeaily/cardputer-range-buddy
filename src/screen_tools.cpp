@@ -247,6 +247,57 @@ private:
 };
 ZeroAssistScreen s_zeroAssist;
 
+// ---------------------------------------------------------------- zero conversion
+
+// "Zeroed at Y, where do I hit at X?" and the dial to re-zero at X (e.g. 25 m -> 100 m).
+class ZeroConvertScreen : public ToolScreen {
+public:
+    ZeroConvertScreen() : ToolScreen("ZERO CONVERSION", 1) {
+        form.fields.push_back(Field::num("New zero range", FK::RangeLen, &newM_, 0, 5, 2000));
+    }
+    void onEnter() override {
+        if (newM_ <= 0) newM_ = g_settings.profile.zeroRangeM;
+        ToolScreen::onEnter();
+    }
+
+protected:
+    void recompute() override {
+        rb::Solver s = makeSolver();
+        rb::ShotConditions c = buildConditions(g_settings.env);
+        c.windSpeedMps = 0;
+        c.windSplitM = 0;
+        c.lookAngleRad = 0;
+        tp_ = s.solveAt(c, newM_);
+    }
+    void drawResult(M5Canvas& c, int y) override {
+        char b[56], cl[16];
+        if (tp_.rangeM <= 0) {
+            c.setTextColor(theme::bad);
+            c.drawString("Range not reached", 4, y);
+            return;
+        }
+        c.setTextColor(theme::fg);
+        snprintf(b, sizeof(b), "Zeroed at %.0f%s, at %.0f%s you hit", toDisplay(FK::RangeLen, g_settings.profile.zeroRangeM),
+                 unitLabel(FK::RangeLen), toDisplay(FK::RangeLen, newM_), unitLabel(FK::RangeLen));
+        c.drawString(b, 4, y);
+        c.setTextColor(theme::accent);
+        snprintf(b, sizeof(b), "%.2f %s %s", fabsf(toDisplay(FK::SmallLen, tp_.dropM)), unitLabel(FK::SmallLen),
+                 tp_.dropM >= 0 ? "HIGH" : "LOW");
+        c.drawString(b, 4, y + 16);
+        clicksText(rb::clicksFor(fabsf(tp_.elevRad), clickRad()), cl, sizeof(cl));
+        snprintf(b, sizeof(b), "Re-zero: dial %s %s clicks (%.2f %s)", tp_.elevRad >= 0 ? "UP" : "DN", cl,
+                 fabsf(angleOut(tp_.elevRad)), angleUnit());
+        c.setTextColor(theme::fg);
+        c.drawString(b, 4, y + 32);
+    }
+    const char* footer() const override { return "no wind, flat; current air  ` back"; }
+
+private:
+    float newM_ = 0;
+    rb::TrajectoryPoint tp_;
+};
+ZeroConvertScreen s_zeroConvert;
+
 // ---------------------------------------------------------------- rangefinder
 
 struct SizePreset {
@@ -792,6 +843,7 @@ Screen* advLoadForm() {
 
 Screen* truingScreen() { return &s_truing; }
 Screen* zeroAssistScreen() { return &s_zeroAssist; }
+Screen* zeroConvertScreen() { return &s_zeroConvert; }
 Screen* rangefinderScreen() { return &s_rangefinder; }
 Screen* leadScreen() { return &s_lead; }
 Screen* huntScreen() { return &s_hunt; }
@@ -807,6 +859,7 @@ Screen* scopeForm() {
         f.push_back(Field::num("True at mag", FK::Plain, &g_settings.sfpTrueMag, 0, 1, 100));
         f.push_back(Field::num("Current mag", FK::Plain, &g_settings.currentMag, 0, 1, 100));
         f.push_back(Field::integer("Clicks / rev", &g_settings.clicksPerRev, 0, 400));
+        f.push_back(Field::num("Max elev (0=off)", FK::Plain, &g_settings.maxElev, 1, 0, 300));
     }
     return &s_scopeForm;
 }
@@ -820,6 +873,7 @@ const MenuItem kToolItems[] = {
     {"Moving target lead", leadScreen},
     {"Truing: MV / DSF", truingScreen},
     {"Zeroing assistant", zeroAssistScreen},
+    {"Zero conversion", zeroConvertScreen},
     {"MPBR / hunting limits", huntScreen},
     {"Stability / twist", stabilityScreen},
     {"Advanced load data", advLoadForm},

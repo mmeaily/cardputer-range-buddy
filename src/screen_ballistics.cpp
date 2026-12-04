@@ -1,6 +1,7 @@
 // Ballistic calculator: quick solve screen, DOPE card, profile + environment forms.
 #include <math.h>
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "ballistics_common.h"
@@ -270,6 +271,8 @@ LibraryScreen s_library;
 
 constexpr int kMaxDope = 40;
 
+void onRangesEntered(const char* txt);
+
 class DopeScreen : public Screen {
 public:
     void onEnter() override { compute(); }
@@ -281,58 +284,128 @@ public:
             toast(storage::saveDope(pts_, n_, g_settings.imperial != 0, useMoa()) ? "Saved dope.csv"
                                                                                    : "No SD card");
         }
+        if (k.ch == 'w') {
+            g_settings.dopeWindCols ^= 1;
+            settingsSave();
+            compute();
+        }
+        if (k.ch == 'c') {
+            textInput().open("RANGES (comma list, empty=step)", g_settings.customRanges,
+                             sizeof(g_settings.customRanges) - 1, onRangesEntered);
+            app::push(&textInput());
+        }
+        app::invalidate();
     }
     void draw(M5Canvas& c) override {
         char buf[40];
-        const bool imp = g_settings.imperial != 0;
-        snprintf(buf, sizeof(buf), "DOPE  wind %.0f%s@%.0f", toDisplay(FK::Wind, g_settings.env.windMps),
-                 unitLabel(FK::Wind), g_settings.env.windClock);
+        const bool windCols = g_settings.dopeWindCols != 0;
+        if (windCols) snprintf(buf, sizeof(buf), "DOPE  wind holds, full value");
+        else snprintf(buf, sizeof(buf), "DOPE  wind %.0f%s@%.0f", toDisplay(FK::Wind, g_settings.env.windMps),
+                      unitLabel(FK::Wind), g_settings.env.windClock);
         int y = drawHeader(c, buf);
         c.setFont(&fonts::Font2);
         c.setTextColor(theme::dim);
         const int cx[] = {4, 52, 104, 160, 204};
-        c.drawString(imp ? "YD" : "M", cx[0], y);
+        c.drawString(unitLabel(FK::RangeLen), cx[0], y);
         c.drawString(angleUnit(), cx[1], y);
-        c.drawString("WIND", cx[2], y);
-        c.drawString(imp ? "FPS" : "M/S", cx[3], y);
-        c.drawString("TOF", cx[4], y);
+        if (windCols) {
+            for (int w = 0; w < 3; ++w) {
+                snprintf(buf, sizeof(buf), "%.0f%s", windSpeedDisp(w), w == 0 ? unitLabel(FK::Wind) : "");
+                c.drawString(buf, cx[2 + w] - (w == 0 ? 0 : 4), y);
+            }
+        } else {
+            c.drawString("WIND", cx[2], y);
+            c.drawString(unitLabel(FK::Velocity), cx[3], y);
+            c.drawString("TOF", cx[4], y);
+        }
         y += 16;
         for (int r = 0; r < 6 && scroll_ + r < n_; ++r) {
-            const rb::TrajectoryPoint& p = pts_[scroll_ + r];
+            const int i = scroll_ + r;
+            const rb::TrajectoryPoint& p = pts_[i];
+            const bool weak = (g_settings.minVelMps > 0 && p.velocityMps < g_settings.minVelMps) ||
+                              (g_settings.minEnergyJ > 0 && p.energyJ < g_settings.minEnergyJ);
             const bool sub = p.mach < 1.2f;   // nearing transonic
-            c.setTextColor(sub ? theme::bad : theme::fg);
+            const bool overTurret = g_settings.maxElev > 0 && angleOut(p.elevRad) > g_settings.maxElev;
+            c.setTextColor(weak ? theme::bad : (sub || overTurret ? theme::accent : theme::fg));
             snprintf(buf, sizeof(buf), "%.0f", toDisplay(FK::RangeLen, p.rangeM));
             c.drawString(buf, cx[0], y);
-            snprintf(buf, sizeof(buf), "%.1f", angleOut(p.elevRad));
+            snprintf(buf, sizeof(buf), overTurret ? "%.1f!" : "%.1f", angleOut(p.elevRad));
             c.drawString(buf, cx[1], y);
-            const float w = angleOut(p.windRad);
-            snprintf(buf, sizeof(buf), "%c%.1f", w >= 0 ? 'R' : 'L', fabsf(w));
-            c.drawString(buf, cx[2], y);
-            snprintf(buf, sizeof(buf), "%.0f", toDisplay(FK::Velocity, p.velocityMps));
-            c.drawString(buf, cx[3], y);
-            snprintf(buf, sizeof(buf), "%.2f", p.timeS);
-            c.drawString(buf, cx[4], y);
+            if (windCols) {
+                for (int w = 0; w < 3; ++w) {
+                    snprintf(buf, sizeof(buf), "%.1f", fabsf(angleOut(windPts_[w][i].windRad)));
+                    c.drawString(buf, cx[2 + w] - (w == 0 ? 0 : 4), y);
+                }
+            } else {
+                const float w = angleOut(p.windRad);
+                snprintf(buf, sizeof(buf), "%c%.1f", w >= 0 ? 'R' : 'L', fabsf(w));
+                c.drawString(buf, cx[2], y);
+                snprintf(buf, sizeof(buf), "%.0f", toDisplay(FK::Velocity, p.velocityMps));
+                c.drawString(buf, cx[3], y);
+                snprintf(buf, sizeof(buf), "%.2f", p.timeS);
+                c.drawString(buf, cx[4], y);
+            }
             y += 16;
         }
-        drawFooter(c, ";/. scroll  s:save SD  red=near transonic");
+        drawFooter(c, "s:save w:wind cols c:ranges ?:help");
     }
-
-private:
+    const char* help() const override {
+        return "Scroll with ; and .\n"
+               "w toggles wind columns: holds for 3 full-\n"
+               "  value speeds (5/10/15 mph or 2/4/6 m/s)\n"
+               "c custom range list, e.g. 100,250,400\n"
+               "  (empty = start/step/rows from Environment)\n"
+               "Amber: near transonic or over turret (!)\n"
+               "Red: below hunting energy/velocity limit";
+    }
     void compute() {
         const Environment& e = g_settings.env;
         float ranges[kMaxDope];
-        int rows = e.dopeRows < 1 ? 1 : (e.dopeRows > kMaxDope ? kMaxDope : e.dopeRows);
-        for (int i = 0; i < rows; ++i) ranges[i] = e.dopeStartM + i * e.dopeStepM;
+        int rows = 0;
+        // custom list in display units
+        const char* p = g_settings.customRanges;
+        while (*p && rows < kMaxDope) {
+            char* end = nullptr;
+            const float v = strtof(p, &end);
+            if (end == p) { ++p; continue; }
+            if (v > 0) ranges[rows++] = fromDisplay(FK::RangeLen, v);
+            p = end;
+        }
+        if (rows == 0) {
+            rows = e.dopeRows < 1 ? 1 : (e.dopeRows > kMaxDope ? kMaxDope : e.dopeRows);
+            for (int i = 0; i < rows; ++i) ranges[i] = e.dopeStartM + i * e.dopeStepM;
+        }
         rb::Solver s = makeSolver();
-        n_ = (int)s.solve(buildConditions(e), ranges, rows, pts_);
-        scroll_ = 0;
+        const rb::ShotConditions cond = buildConditions(e);
+        n_ = (int)s.solve(cond, ranges, rows, pts_);
+        if (g_settings.dopeWindCols) {
+            for (int w = 0; w < 3; ++w) {
+                rb::ShotConditions cw = cond;
+                cw.windSplitM = 0;
+                cw.windClock = 3;
+                cw.windSpeedMps = fromDisplay(FK::Wind, windSpeedDisp(w));
+                s.solve(cw, ranges, rows, windPts_[w]);
+            }
+        }
+        if (scroll_ >= n_) scroll_ = 0;
     }
+
+private:
+    static float windSpeedDisp(int w) { return unitImperial(FK::Wind) ? 5.0f * (w + 1) : 2.0f * (w + 1); }
     rb::TrajectoryPoint pts_[kMaxDope];
+    rb::TrajectoryPoint windPts_[3][kMaxDope];
     int n_ = 0;
     int scroll_ = 0;
 };
 
 DopeScreen s_dope;
+
+void onRangesEntered(const char* txt) {
+    strncpy(g_settings.customRanges, txt, sizeof(g_settings.customRanges) - 1);
+    g_settings.customRanges[sizeof(g_settings.customRanges) - 1] = 0;
+    settingsSave();
+    s_dope.compute();
+}
 
 // ---------------------------------------------------------------- quick solve
 
@@ -430,7 +503,8 @@ public:
         c.drawString(elev >= 0 ? "UP" : "DN", 128, 20);
         c.drawString(wind >= 0 ? "R" : "L", 128, 50);
         c.setFont(&fonts::Font4);
-        c.setTextColor(reached ? theme::accent : theme::bad);
+        const bool overTurret = reached && g_settings.maxElev > 0 && elev > g_settings.maxElev;
+        c.setTextColor(reached && !overTurret ? theme::accent : theme::bad);
         snprintf(buf, sizeof(buf), reached ? "%.1f" : "--", fabsf(elev));
         c.drawString(buf, 150, 16);
         c.setTextColor(reached ? theme::fg : theme::bad);
@@ -442,7 +516,8 @@ public:
             char ce[16], cw[16];
             bal::clicksText(lroundf(fabsf(elev) / click), ce, sizeof(ce));
             bal::clicksText(lroundf(fabsf(wind) / click), cw, sizeof(cw));
-            snprintf(buf, sizeof(buf), "%s / %s clk", ce, cw);
+            if (overTurret) snprintf(buf, sizeof(buf), "> turret! hold %.1f", elev - g_settings.maxElev);
+            else snprintf(buf, sizeof(buf), "%s / %s clk", ce, cw);
             c.drawString(buf, 128, 72);
             // Gust bracket on the wind value
             if (g_settings.gustMps > 0 && g_settings.env.windMps > 0) {

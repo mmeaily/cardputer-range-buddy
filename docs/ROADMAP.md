@@ -9,7 +9,20 @@ Strelok Pro, Hornady 4DOF, Sierra Infinity). Each item is marked:
 - **Size**: S (< 1 day), M (1–3 days), L (a week or more)
 - **HW**: what it needs beyond the stock Cardputer-ADV
 
-## What exists today (MVP)
+## Implementation status (v0.5.0)
+Everything that needs no extra hardware is implemented. Hardware behaviour is still unverified for:
+- full-duplex audio and timing
+- voice clips
+- OTA
+- the companion page on a phone
+
+| Status | Items |
+|---|---|
+| Done | A1–A12, B1–B19, C1–C10 |
+| Partly done | A7: no split histogram. B13: custom drag models exist in `rb_core` but there is no CSV import UI yet. B14: the library is browsed, not searched by typing. C5: no light sleep between strings. |
+| Not started (needs hardware or field data) | A13 TinyML (needs recorded range clips from A12), A14 ESP-NOW, section D add-ons |
+
+## What existed at the MVP
 Shot timer (instant/fixed/random/spy, up to 4 pars, splits, review, sensitivity, echo lockout, level meter, CSV
 log). Ballistics (3-DOF RK4, G1/G7, atmosphere, wind, angle from IMU, spin drift, aero jump, Coriolis, MV temperature
 sensitivity, zero in current or custom air, DOPE card + CSV, 28 factory presets). Level screen. Units per measurement.

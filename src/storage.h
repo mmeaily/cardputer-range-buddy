@@ -12,6 +12,9 @@ namespace storage {
 bool begin();
 // ISO-8601 local time ("2026-12-04T10:15:00"), or "" when the clock was never set.
 void timestamp(char* out, size_t n);
+// Load a 16-bit PCM WAV (mono, or the left channel of stereo), at most `maxSec` seconds.
+// Returns a malloc'd buffer (caller frees, or hands it to audio::playClip) or nullptr.
+int16_t* loadWav(const char* path, uint32_t& n, uint32_t& rate, float maxSec = 4.0f);
 // Load /rangebuddy/bullets.csv. Returns the number of valid rows (at most `max`).
 size_t loadBullets(rb::CustomBullet* out, size_t max);
 bool available();

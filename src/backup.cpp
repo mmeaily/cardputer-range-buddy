@@ -65,7 +65,8 @@ const JF kSettings[] = {
     F_I(Settings, powerFactor), F_I(Settings, activeProfile), F_S(Settings, profileName), F_I(Settings, windZones),
     F_F(Settings, windSplitM), F_F(Settings, wind2Mps), F_F(Settings, wind2Clock), F_F(Settings, gustMps),
     F_I(Settings, reticle), F_I(Settings, sfp), F_F(Settings, sfpTrueMag), F_F(Settings, currentMag),
-    F_F(Settings, minEnergyJ), F_F(Settings, minVelMps), F_F(Settings, vitalM),
+    F_F(Settings, minEnergyJ), F_F(Settings, minVelMps), F_F(Settings, vitalM), F_I(Settings, voiceCmds),
+    F_F(Settings, maxElev), F_S(Settings, customRanges), F_I(Settings, dopeWindCols),
 };
 const JF kDrill[] = {
     F_S(rb::DrillDef, name), F_U8(rb::DrillDef, strings), F_U8(rb::DrillDef, shots), F_U32(rb::DrillDef, parMs),
