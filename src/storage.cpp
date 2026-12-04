@@ -1,0 +1,62 @@
+#include "storage.h"
+
+#include <SD.h>
+#include <SPI.h>
+
+#include "rb_units.h"
+
+namespace storage {
+
+namespace {
+// Cardputer / Cardputer-ADV microSD wiring
+constexpr int kSck = 40, kMiso = 39, kMosi = 14, kCs = 12;
+bool s_ok = false;
+const char* kDir = "/rangebuddy";
+}  // namespace
+
+bool begin() {
+    SPI.begin(kSck, kMiso, kMosi, kCs);
+    s_ok = SD.begin(kCs, SPI, 20000000);
+    if (s_ok && !SD.exists(kDir)) SD.mkdir(kDir);
+    return s_ok;
+}
+
+bool available() { return s_ok; }
+
+bool logString(uint32_t session, uint32_t stringNo, const char* mode, const rb::ShotString& s) {
+    if (!s_ok || s.count() == 0) return false;
+    const char* path = "/rangebuddy/strings.csv";
+    const bool fresh = !SD.exists(path);
+    File f = SD.open(path, FILE_APPEND);
+    if (!f) return false;
+    if (fresh) f.println("session,string,mode,shot,time_s,split_s");
+    for (size_t i = 0; i < s.count(); ++i) {
+        f.printf("%lu,%lu,%s,%u,%.3f,%.3f\n", (unsigned long)session, (unsigned long)stringNo, mode,
+                 (unsigned)(i + 1), s.at(i) / 1e6, s.split(i) / 1e6);
+    }
+    f.close();
+    return true;
+}
+
+bool saveDope(const rb::TrajectoryPoint* pts, size_t n, bool imperial, bool moa) {
+    if (!s_ok) return false;
+    File f = SD.open("/rangebuddy/dope.csv", FILE_WRITE);
+    if (!f) return false;
+    f.printf("range_%s,elev_%s,wind_%s,drop_%s,velocity_%s,energy_%s,tof_s\n", imperial ? "yd" : "m",
+             moa ? "moa" : "mil", moa ? "moa" : "mil", imperial ? "in" : "cm", imperial ? "fps" : "mps",
+             imperial ? "ftlbf" : "J");
+    for (size_t i = 0; i < n; ++i) {
+        const rb::TrajectoryPoint& p = pts[i];
+        const float r = imperial ? p.rangeM / rb::kMetersPerYard : p.rangeM;
+        const float e = moa ? rb::radToMoa(p.elevRad) : rb::radToMil(p.elevRad);
+        const float w = moa ? rb::radToMoa(p.windRad) : rb::radToMil(p.windRad);
+        const float d = imperial ? p.dropM / rb::kMetersPerInch : p.dropM * 100.0f;
+        const float v = imperial ? p.velocityMps / rb::kMetersPerFoot : p.velocityMps;
+        const float en = imperial ? p.energyJ / rb::kJoulePerFtLbf : p.energyJ;
+        f.printf("%.0f,%.2f,%.2f,%.1f,%.0f,%.0f,%.3f\n", r, e, w, d, v, en, p.timeS);
+    }
+    f.close();
+    return true;
+}
+
+}  // namespace storage
