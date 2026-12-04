@@ -29,6 +29,7 @@ Everything runs on the device: no phone and no internet. A Wi-Fi companion page 
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
 - [Roadmap](#roadmap)
+- [License](#license)
 - [Disclaimer](#disclaimer)
 
 ## Hardware
@@ -324,6 +325,9 @@ checked against published data:
 - a TinyML shot classifier trained on WAV captures
 - ESP-NOW remote start and steel hit sensors
 - optional sensors: weather and GPS
+
+## License
+MIT. See [LICENSE](LICENSE).
 
 ## Disclaimer
 Ballistic output is a calculated prediction. Confirm your DOPE on paper at known distances, and true the muzzle
