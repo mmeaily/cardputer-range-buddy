@@ -65,7 +65,7 @@ struct TimerSettings {
 
 struct Settings {
     uint32_t magic = 0x52424459;  // "RBDY"
-    uint16_t version = 4;   // bump on any layout change of the persisted structs
+    uint16_t version = 5;   // bump on any layout change of the persisted structs
     int32_t imperial = 1;
     int32_t brightness = 180;
     float imuPitchOffsetDeg = 0.0f;
@@ -78,6 +78,20 @@ struct Settings {
     int8_t unitPref[16] = {0};        // per FK: 0 = follow `imperial`, 1 = imperial, 2 = metric
     // ---- v4 additions ----
     int32_t aeroJump = 1;
+    // ---- v5 additions ----
+    int32_t audioEngine = 0;          // 0 = full duplex (falls back automatically), 1 = compat
+    int32_t flashOnBeep = 1;          // white screen flash on the start beep
+    int32_t autoStopShots = 0;        // stop after N shots (0 = off)
+    int32_t autoStopSilenceMs = 0;    // stop after this much silence after the last shot (0 = off)
+    int32_t reloadMs = 1200;          // split >= this is classed as a reload
+    int32_t transitionMs = 450;       // split >= this is classed as a transition
+    int32_t theme = 0;                // 0 = day, 1 = night (red)
+    int32_t autoDimSec = 60;          // dim backlight after N s idle (0 = never)
+    int32_t clicksPerRev = 100;       // elevation turret clicks per revolution
+    int32_t recordWav = 0;            // record each string to SD as WAV
+    int32_t cantCorrection = 0;       // show IMU cant correction on the solution screen
+    int32_t powerFactor = 0;          // USPSA: 0 = minor, 1 = major
+    int32_t lastDrill = 0;
 };
 
 extern Settings g_settings;

@@ -25,7 +25,7 @@ void setup() {
     s_canvas.createSprite(M5Cardputer.Display.width(), M5Cardputer.Display.height());
 
     storage::begin();
-    audio::begin();
+    audio::begin(g_settings.audioEngine == 1 ? audio::Engine::Compat : audio::Engine::Duplex);
 
     app::push(homeScreen());
 }

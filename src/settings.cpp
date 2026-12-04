@@ -22,7 +22,8 @@ void settingsLoad() {
     if (tmp.version == Settings().version && n == sizeof(Settings)) {
         g_settings = tmp;
     } else if ((tmp.version == 2 && n == offsetof(Settings, zeroAtmoCurrent)) ||
-               (tmp.version == 3 && n == offsetof(Settings, aeroJump))) {
+               (tmp.version == 3 && n == offsetof(Settings, aeroJump)) ||
+               (tmp.version == 4 && n == offsetof(Settings, audioEngine))) {
         // Older blob: newer fields were appended, so they keep their defaults.
         // The pre-v4 default wind (10 mph @ 3) was a demo value; clear it if untouched.
         if (tmp.env.windMps == 4.4704f) tmp.env.windMps = 0.0f;

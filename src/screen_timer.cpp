@@ -136,7 +136,7 @@ public:
         const rb::TimerAction a = eng_.tick(esp_timer_get_time());
         const auto& t = g_settings.timer;
         if (a == rb::TimerAction::StartBeep) audio::beep((uint16_t)t.beepHz, (uint16_t)t.beepMs, true);
-        else if (a == rb::TimerAction::ParBeep) audio::beep((uint16_t)t.parBeepHz, (uint16_t)t.beepMs, false);
+        else if (a == rb::TimerAction::ParBeep) audio::beep((uint16_t)t.parBeepHz, (uint16_t)t.beepMs, false, true);
     }
 
     void draw(M5Canvas& c) override {
