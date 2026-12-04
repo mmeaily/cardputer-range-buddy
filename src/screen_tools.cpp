@@ -763,7 +763,7 @@ public:
         const float t20 = rb::twistForStability(l, mv, a, 2.0f);
         snprintf(b, sizeof(b), "Twist now 1:%.1f %s", toDisplay(FK::Twist, g_settings.profile.twistM), unitLabel(FK::Twist));
         c.drawString(b, 4, y);
-        snprintf(b, sizeof(b), "Sg 1.5 needs 1:%.1f  Sg 2.0: 1:%.1f", toDisplay(FK::Twist, t15),
+        snprintf(b, sizeof(b), "Sg1.5 at 1:%.1f  Sg2 at 1:%.1f", toDisplay(FK::Twist, t15),
                  toDisplay(FK::Twist, t20));
         c.drawString(b, 4, y + 16);
         c.setTextColor(theme::dim);

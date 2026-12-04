@@ -91,15 +91,31 @@ void drawHelp(M5Canvas& c, const char* text) {
     c.setTextColor(theme::fg);
     int y = 22;
     const char* p = text;
+    constexpr int kMaxW = 220;   // inside the box
     while (*p && y < 124) {
         const char* e = strchr(p, '\n');
-        const size_t len = e ? (size_t)(e - p) : strlen(p);
-        char line[48];
-        const size_t m = len < sizeof(line) - 1 ? len : sizeof(line) - 1;
-        memcpy(line, p, m);
-        line[m] = 0;
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        // Word-wrap: take the longest prefix that fits, breaking at a space when possible.
+        char line[64];
+        size_t take = len < sizeof(line) - 1 ? len : sizeof(line) - 1;
+        for (;;) {
+            memcpy(line, p, take);
+            line[take] = 0;
+            if (c.textWidth(line) <= kMaxW || take <= 1) break;
+            size_t cut = take - 1;
+            while (cut > 0 && p[cut] != ' ') --cut;
+            take = cut > 0 ? cut : take - 1;
+        }
         c.drawString(line, 10, y);
         y += 10;
+        if (take < len) {   // continue the same source line, indented
+            p += take;
+            while (*p == ' ') ++p;
+            const char* rest = p;
+            len = e ? (size_t)(e - rest) : strlen(rest);
+            if (len == 0 && e) p = e + 1;
+            continue;
+        }
         if (!e) break;
         p = e + 1;
     }
@@ -234,21 +250,40 @@ int drawHeader(M5Canvas& c, const char* title, const char* right) {
     return 18;
 }
 
-void drawHint(M5Canvas& c, const char* text) {
-    c.fillRect(0, 125, 240, 10, theme::accent);
+// Footer/hint line: Font0 (6 px/char) fits 39 characters. Keep strings within that; as a safety
+// net, runs of spaces are squeezed when the text is too wide, and anything still too wide is
+// reported once on serial so it can be shortened.
+static void drawBottomLine(M5Canvas& c, const char* text) {
+    constexpr int kMaxW = 236;
     c.setFont(&fonts::Font0);
-    c.setTextColor(TFT_BLACK);
     c.setTextDatum(bottom_left);
-    c.drawString(text, 2, 134);
+    if (c.textWidth(text) <= kMaxW) {
+        c.drawString(text, 2, 134);
+    } else {
+        char buf[96];
+        size_t n = 0;
+        for (const char* p = text; *p && n < sizeof(buf) - 1; ++p)
+            if (!(*p == ' ' && n > 0 && buf[n - 1] == ' ')) buf[n++] = *p;
+        buf[n] = 0;
+        static const char* s_reported = nullptr;
+        if (c.textWidth(buf) > kMaxW && s_reported != text) {
+            s_reported = text;
+            Serial.printf("UI: footer too wide: \"%s\"\n", text);
+        }
+        c.drawString(buf, 2, 134);
+    }
     c.setTextDatum(top_left);
 }
 
+void drawHint(M5Canvas& c, const char* text) {
+    c.fillRect(0, 125, 240, 10, theme::accent);
+    c.setTextColor(TFT_BLACK);
+    drawBottomLine(c, text);
+}
+
 void drawFooter(M5Canvas& c, const char* text) {
-    c.setFont(&fonts::Font0);
     c.setTextColor(theme::dim);
-    c.setTextDatum(bottom_left);
-    c.drawString(text, 2, 134);
-    c.setTextDatum(top_left);
+    drawBottomLine(c, text);
 }
 
 // ------------------------------------------------------------------ units
@@ -532,8 +567,8 @@ void FormScreen::draw(M5Canvas& c) {
     form.draw(c, 0, y, 240, 135 - y - 10);
     const char* hint = form.editHint();
     if (hint) drawHint(c, hint);
-    else if (form.editing()) drawFooter(c, "ENT save  DEL erase  `:cancel  ;:save+up");
-    else drawFooter(c, ";/. move  ENT edit  type=new value  `:back");
+    else if (form.editing()) drawFooter(c, "ENT save DEL erase `:cancel ;:save+up");
+    else drawFooter(c, ";. move  ENT/type: edit  `:back");
 }
 
 // ------------------------------------------------------------------ text input

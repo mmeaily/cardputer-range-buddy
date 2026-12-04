@@ -227,7 +227,7 @@ public:
             c.setFont(&fonts::Font2);
             c.setTextColor(theme::good);
             c.drawString(buf, 4, 106);
-            drawFooter(c, "ENT load  `:back  factory data: verify + chrono");
+            drawFooter(c, "ENT load  `:back  (verify w/ chrono)");
         } else {
             drawFooter(c, ";/. move  ENT open  `:back");
         }
@@ -553,7 +553,7 @@ public:
                  g_settings.zeroAtmoCurrent ? "" : "*", toDisplay(FK::Altitude, da_), unitLabel(FK::Altitude), sg_);
         c.drawString(buf, 4, 106);
         if (const char* hint = form_.editHint()) drawHint(c, hint);
-        else drawFooter(c, "t:tools l:lib p:rifle e:env d:dope r:ret");
+        else drawFooter(c, "t:tools l:lib p:rifle e:env d:dope ?");
     }
 
 private:

@@ -84,7 +84,7 @@ public:
         if (off > w / 2 - 6) off = w / 2 - 6;
         if (off < -w / 2 + 6) off = -w / 2 + 6;
         c.fillCircle(cx + (int)off, cy, 5, level ? theme::good : theme::accent);
-        drawFooter(c, "z: zero on flat surface  c: clear  `:back");
+        drawFooter(c, "z:zero (lay flat)  c:clear  `:back");
     }
 private:
     float pitch_ = 0, roll_ = 0;

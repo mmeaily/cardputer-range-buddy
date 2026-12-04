@@ -1,6 +1,8 @@
 """Capture real device screenshots over USB serial (CLI `key` + `shot` commands).
 
-    python tools/screenshots.py [PORT]     # writes docs/screenshots/*.png
+    python tools/screenshots.py [PORT]           # writes docs/screenshots/*.png
+    python tools/screenshots.py [PORT] --audit   # also visits every sub-screen (saved to build/audit/)
+                                                 # and reports footers that don't fit
 
 Each step injects key presses, waits for the frame to redraw, then dumps the 240x135 RGB565
 frame buffer and saves it as a PNG scaled 3x. Needs pyserial and Pillow.
@@ -28,7 +30,7 @@ STEPS = [
     ("dope", "4 d"),
     ("dope_wind", "4 d w"),
     ("tools", "4 t"),
-    ("rangefinder", "4 t down down down down enter down down 2 enter"),
+    ("rangefinder", "4 t 5 down down 2 enter"),
     ("reticle", "4 r"),
     ("rifle_profile", "4 p"),
     ("bullet_library", "4 l"),
@@ -38,8 +40,33 @@ STEPS = [
 ]
 
 
+# Extra screens for --audit (layout checks only; not used in the README).
+# Menus remember their cursor, so never navigate them with relative arrows: pick items with
+# 1-9 (which also opens them); past 9, open item 9, go back, then move down from there.
+# Settings items 3 (reset units), 7+ (Wi-Fi, backup, restore, factory reset) are actions: skipped.
+def _menu_item(i):
+    return str(i + 1) if i < 9 else "9 esc " + "down " * (i - 8) + "enter"
+
+
+AUDIT = [("_tool%02d" % i, "4 t " + _menu_item(i)) for i in range(13)] + [
+    ("_settings%d" % i, "7 " + _menu_item(i)) for i in (0, 1, 3, 4, 5)] + [
+    ("_timer_review", "1 r"), ("_timer_stats", "1 h"), ("_timer_cal", "1 c"),   # no "2 n": it creates a drill
+    ("_dryfire_setup", "3 s"), ("_env", "4 e"), ("_targets", "4 g"), ("_wind", "4 w"), ("_profiles", "4 f"),
+    ("_edit_hint", "4 p enter"),
+]
+WARNINGS = []
+
+
+def drain(s):
+    """Read pending serial output and keep firmware layout warnings."""
+    data = s.read(s.in_waiting or 0)
+    for ln in data.split(b"\n"):
+        if b"UI:" in ln:
+            WARNINGS.append(ln.strip().decode("utf-8", "replace"))
+
+
 def cmd(s, line):
-    s.reset_input_buffer()
+    drain(s)
     s.write((line + "\n").encode())
 
 
@@ -54,6 +81,8 @@ def shot(s, path):
     line = b""
     while not line.startswith(b"SHOT") and time.time() < deadline:
         line = s.readline().strip()
+        if b"UI:" in line:
+            WARNINGS.append(line.decode("utf-8", "replace"))
     if not line.startswith(b"SHOT"):
         raise RuntimeError("no SHOT header")
     _, w, h = line.split()
@@ -74,17 +103,22 @@ def shot(s, path):
 
 
 def main():
-    port = sys.argv[1] if len(sys.argv) > 1 else "COM10"
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    port = args[0] if args else "COM10"
+    audit = "--audit" in sys.argv
+    audit_dir = os.path.join(ROOT, "build", "audit")
     os.makedirs(OUT, exist_ok=True)
+    if audit:
+        os.makedirs(audit_dir, exist_ok=True)
     s = serial.Serial(port, 115200, timeout=0.5)
     time.sleep(0.5)
-    for name, keys in STEPS:
+    for name, keys in STEPS + (AUDIT if audit else []):
         home(s)
         for k in keys.split():
             cmd(s, "key " + k)
             time.sleep(0.35)
         time.sleep(0.8)
-        path = os.path.join(OUT, name + ".png")
+        path = os.path.join(audit_dir if name.startswith("_") else OUT, name.lstrip("_") + ".png")
         for attempt in range(4):   # USB CDC occasionally drops a chunk: retry
             try:
                 shot(s, path)
@@ -98,6 +132,12 @@ def main():
             cmd(s, "key w")
             time.sleep(0.4)
     home(s)
+    time.sleep(0.5)
+    drain(s)
+    for w in sorted(set(WARNINGS)):
+        print("WARNING", w)
+    if not WARNINGS:
+        print("no layout warnings")
 
 
 if __name__ == "__main__":
