@@ -363,6 +363,15 @@ public:
         if (k.esc) app::pop();
     }
 
+    const char* help() const override {
+        return "Rng/Wnd/Dir/Ang: ENTER or type to edit\n"
+               "Dir = wind clock (3 = from the right)\n"
+               "t tools menu   f profiles   l bullet lib\n"
+               "p rifle/load   z zero range   e environment\n"
+               "d DOPE card    r reticle hold   g targets\n"
+               "w wind zones/gusts   i angle from IMU\n"
+               "UP/R = dial direction, clicks below";
+    }
     void update() override {
         if (g_settings.cantCorrection && millis() - lastImu_ > 200) {
             lastImu_ = millis();

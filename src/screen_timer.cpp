@@ -5,6 +5,8 @@
 #include <math.h>
 #include <string.h>
 
+#include <algorithm>
+
 #include "audio_hal.h"
 #include "drill_store.h"
 #include "rb_drills.h"
@@ -19,6 +21,88 @@ uint32_t s_session = 0;
 uint32_t s_stringNo = 0;
 
 const char* const kOffOn[] = {"Off", "On"};
+
+// ---------------------------------------------------------------- session stats
+
+struct StringSummary {
+    uint32_t total, first, best, avg;
+    uint8_t shots;
+};
+constexpr int kMaxSummaries = 60;
+StringSummary s_sum[kMaxSummaries];
+int s_nSum = 0;
+
+void addSummary(const rb::ShotString& s) {
+    if (s.count() == 0) return;
+    if (s_nSum == kMaxSummaries) {   // keep the most recent
+        for (int i = 1; i < kMaxSummaries; ++i) s_sum[i - 1] = s_sum[i];
+        --s_nSum;
+    }
+    s_sum[s_nSum++] = {s.total(), s.first(), s.bestSplit(), s.avgSplit(), (uint8_t)s.count()};
+}
+
+class StatsScreen : public Screen {
+public:
+    void onKey(const Key& k) override {
+        if (k.esc || k.enter) app::pop();
+        if (k.ch == 'f') { showFirst_ = !showFirst_; app::invalidate(); }
+        if (k.ch == 'x') { s_nSum = 0; app::invalidate(); }
+    }
+    void draw(M5Canvas& c) override {
+        char b[56];
+        snprintf(b, sizeof(b), "SESSION  %d strings", s_nSum);
+        int y = drawHeader(c, b);
+        c.setFont(&fonts::Font2);
+        if (s_nSum == 0) {
+            c.setTextColor(theme::dim);
+            c.drawString("No strings yet this session.", 4, y + 4);
+            drawFooter(c, "` back");
+            return;
+        }
+        double sf = 0, sf2 = 0, ss = 0;
+        uint32_t bestFirst = s_sum[0].first, bestSplit = 0, bestTotal = s_sum[0].total;
+        int nSplit = 0;
+        for (int i = 0; i < s_nSum; ++i) {
+            const StringSummary& s = s_sum[i];
+            sf += s.first;
+            sf2 += (double)s.first * s.first;
+            if (s.first < bestFirst) bestFirst = s.first;
+            if (s.total < bestTotal) bestTotal = s.total;
+            if (s.shots > 1) {
+                ss += s.avg;
+                ++nSplit;
+                if (!bestSplit || s.best < bestSplit) bestSplit = s.best;
+            }
+        }
+        const double mf = sf / s_nSum;
+        const double sdf = sqrt(fmax(0.0, sf2 / s_nSum - mf * mf));
+        c.setTextColor(theme::fg);
+        snprintf(b, sizeof(b), "1st avg %.2f sd %.2f best %.2f", mf / 1e6, sdf / 1e6, bestFirst / 1e6f);
+        c.drawString(b, 4, y);
+        snprintf(b, sizeof(b), "split avg %.2f best %.2f", nSplit ? ss / nSplit / 1e6 : 0.0, bestSplit / 1e6f);
+        c.drawString(b, 4, y + 16);
+        // trend chart of the last strings (first shot or total)
+        const int x0 = 4, y0 = 122, h = 50, w = 232;
+        const int n = s_nSum < 40 ? s_nSum : 40;
+        const int start = s_nSum - n;
+        uint32_t mx = 1;
+        for (int i = start; i < s_nSum; ++i) mx = std::max(mx, showFirst_ ? s_sum[i].first : s_sum[i].total);
+        const int bw = w / n;
+        for (int i = 0; i < n; ++i) {
+            const uint32_t v = showFirst_ ? s_sum[start + i].first : s_sum[start + i].total;
+            const int bh = (int)((uint64_t)v * h / mx);
+            const bool best = v == (showFirst_ ? bestFirst : bestTotal);
+            c.fillRect(x0 + i * bw, y0 - bh, bw > 2 ? bw - 1 : bw, bh, best ? theme::good : theme::accent);
+        }
+        c.setTextColor(theme::dim);
+        snprintf(b, sizeof(b), "%s (max %.2f)  f:toggle x:clear", showFirst_ ? "first shot" : "total", mx / 1e6f);
+        c.drawString(b, 4, y + 34);
+    }
+
+private:
+    bool showFirst_ = true;
+};
+StatsScreen s_stats;
 
 void drawSplitStats(M5Canvas& c, const rb::ShotString& s) {
     char buf[64];
@@ -266,6 +350,10 @@ public:
             case 'd':
                 if (drill_ < 0) app::push(drillsScreen());
                 break;
+            case 'h':
+                flushLog();
+                app::push(&s_stats);
+                break;
             case '=':
             case '+':
             case '-': {
@@ -425,6 +513,17 @@ public:
         }
     }
 
+    const char* help() const override {
+        return "ENTER/SPACE start, again to stop\n"
+               "m start mode (instant/fixed/random/spy)\n"
+               "p timer settings: pars, auto-stop, beep\n"
+               "+/- sensitivity   c calibrate (3 shots)\n"
+               "r review: delete false shots with DEL\n"
+               "h session stats & trend   d drills\n"
+               "l listen only (level meter)\n"
+               "Red number = over par. S# = sensitivity";
+    }
+
     // Called by the string-done screen.
     void commitDrillString(const rb::Hits& h) {
         if (drill_ < 0 || done_ >= (int)rb::kMaxDrillStrings) return;
@@ -469,6 +568,7 @@ private:
         pendingLog_ = false;
         if (eng_.shots().count() == 0) return;
         ++s_stringNo;
+        addSummary(eng_.shots());
         const char* mode = drill_ >= 0 ? drillDef().name : rb::startModeName(eng_.config().mode);
         storage::logString(s_session, s_stringNo, mode, eng_.shots());
     }
@@ -554,6 +654,15 @@ public:
             if (nUndo_ < sizeof(undo_)) undo_[nUndo_++] = k.ch;
             app::invalidate();
         }
+    }
+    const char* help() const override {
+        return "Enter the hits for this string.\n"
+               "USPSA: a c d  s=steel  m=miss\n"
+               "  n=no-shoot  p=procedural  f=all A\n"
+               "IDPA: 0 1 3 (points-down zone)\n"
+               "  m=miss  p=PE  n=hit non-threat\n"
+               "DEL undo last   r edit shots\n"
+               "ENTER accept   ` discard and redo";
     }
     void draw(M5Canvas& c) override {
         const rb::DrillDef& d = s_timer.drillDef();
@@ -878,6 +987,14 @@ public:
             }
         }
         app::invalidate();
+    }
+    const char* help() const override {
+        return "Built-in drills are white, yours amber.\n"
+               "ENTER run the drill (timer + scoring)\n"
+               "n new drill   c copy selected to custom\n"
+               "e edit (custom)   t rename   DEL delete\n"
+               "left/right page   Power factor & beeps:\n"
+               "  Timer settings (p on the timer)";
     }
     void draw(M5Canvas& c) override {
         const int n = (int)drills::count();

@@ -34,6 +34,8 @@ public:
     virtual void draw(M5Canvas& c) = 0;
     // Redraw continuously (e.g. a running timer) instead of only after input.
     virtual bool live() const { return false; }
+    // Help text for the ? overlay: lines separated by newline characters, or nullptr.
+    virtual const char* help() const { return nullptr; }
 };
 
 namespace app {
@@ -135,6 +137,7 @@ public:
     void onKey(const Key& k) override;
     void draw(M5Canvas& c) override;
     void onExit() override;
+    const char* help() const override;
 private:
     const char* title_;
     void (*onChange_)();
@@ -168,6 +171,7 @@ public:
     MenuScreen(const char* title, const MenuItem* items, int n) : title_(title), items_(items), n_(n) {}
     void onKey(const Key& k) override;
     void draw(M5Canvas& c) override;
+    const char* help() const override;
 private:
     const char* title_;
     const MenuItem* items_;

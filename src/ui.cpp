@@ -69,6 +69,31 @@ uint32_t s_lastInput = 0;
 bool s_dimmed = false;
 bool s_lowBatWarned = false;
 uint32_t s_lastBatCheck = 0;
+const char* s_help = nullptr;   // help overlay text while shown
+
+void drawHelp(M5Canvas& c, const char* text) {
+    c.fillRoundRect(4, 4, 232, 127, 6, theme::sel);
+    c.drawRoundRect(4, 4, 232, 127, 6, theme::accent);
+    c.setFont(&fonts::Font0);
+    c.setTextDatum(top_left);
+    c.setTextColor(theme::accent);
+    c.drawString("HELP  (any key closes)", 10, 9);
+    c.setTextColor(theme::fg);
+    int y = 22;
+    const char* p = text;
+    while (*p && y < 124) {
+        const char* e = strchr(p, '\n');
+        const size_t len = e ? (size_t)(e - p) : strlen(p);
+        char line[48];
+        const size_t m = len < sizeof(line) - 1 ? len : sizeof(line) - 1;
+        memcpy(line, p, m);
+        line[m] = 0;
+        c.drawString(line, 10, y);
+        y += 10;
+        if (!e) break;
+        p = e + 1;
+    }
+}
 }  // namespace
 
 void push(Screen* s) {
@@ -109,6 +134,10 @@ void loop(M5Canvas& c) {
         if (s_dimmed) {   // first key only wakes the screen
             s_dimmed = false;
             M5Cardputer.Display.setBrightness((uint8_t)g_settings.brightness);
+        } else if (s_help) {
+            s_help = nullptr;   // any key closes help
+        } else if ((k.ch == '?' || (k.fn && k.ch == 'h')) && s->help()) {
+            s_help = s->help();
         } else {
             s->onKey(k);
         }
@@ -142,6 +171,7 @@ void loop(M5Canvas& c) {
         s_dirty = false;
         c.fillScreen(theme::bg);
         s->draw(c);
+        if (s_help) drawHelp(c, s_help);
         if (toastOn) {
             c.setFont(&fonts::Font2);
             const int w = c.textWidth(s_toast) + 12;
@@ -613,4 +643,20 @@ void confirm(const char* question, void (*onYes)()) {
     s_confirm.q = question;
     s_confirm.yes = onYes;
     app::push(&s_confirm);
+}
+
+const char* FormScreen::help() const {
+    return "Arrows (; . , /) move between fields\n"
+           "ENTER edit the value, ENTER again to save\n"
+           "Type a digit or - to start a new value\n"
+           "Choices: ENTER or left/right cycles\n"
+           "TAB while editing: switch imperial/metric\n"
+           "DEL erase a digit, ` cancel / back\n"
+           "Values are saved when you leave";
+}
+
+const char* MenuScreen::help() const {
+    return "Arrows move, ENTER or right opens\n"
+           "1-9 jump straight to an item\n"
+           "` goes back";
 }

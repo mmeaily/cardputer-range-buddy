@@ -6,6 +6,7 @@
 
 #include "audio_hal.h"
 #include "backup.h"
+#include "ballistics_common.h"
 #include "screens.h"
 #include "settings.h"
 #include "storage.h"
@@ -303,13 +304,15 @@ struct Tile {
 const Tile kTiles[] = {
     {"Timer", Icon::Timer, timerScreen},
     {"Drills", Icon::Target, drillsScreen},
-    {"Ballistics", Icon::Reticle, ballisticsScreen},
+    {"Dry fire", Icon::Timer, dryFireScreen},
+    {"Solver", Icon::Reticle, ballisticsScreen},
+    {"Tools", Icon::Sliders, bal::toolsMenu},
     {"Level", Icon::Level, levelScreen},
     {"Settings", Icon::Gear, settingsScreen},
     {"Info", Icon::Info, infoScreen},
 };
 constexpr int kTileN = sizeof(kTiles) / sizeof(kTiles[0]);
-constexpr int kCols = 3;
+constexpr int kCols = 4;
 constexpr int kRows = (kTileN + kCols - 1) / kCols;
 
 class HomeScreen : public Screen {
@@ -334,10 +337,19 @@ public:
         if (k.enter || k.space) app::push(kTiles[sel_].target());
     }
 
+    const char* help() const override {
+        return "Arrows or 1-8 pick a tile, ENTER opens.\n"
+               "` (top-left key) goes back everywhere.\n"
+               "? or fn+h shows help on any screen.\n"
+               "Arrows: ; up . down , left / right\n"
+               "(fn + key also works)\n"
+               "Timer/Drills/Dry fire: shot timer modes\n"
+               "Solver/Tools: ballistic calculator";
+    }
     void draw(M5Canvas& c) override {
         drawHeader(c, "RANGE BUDDY", storage::available() ? "SD" : nullptr);
         constexpr int gap = 4, top = 19, bottom = 125;
-        constexpr int tw = (240 - gap * (kCols + 1)) / kCols;            // 76
+        constexpr int tw = (240 - gap * (kCols + 1)) / kCols;            // 55
         constexpr int th = (bottom - top - gap * (kRows - 1)) / kRows;   // 51
         c.setFont(&fonts::Font0);
         c.setTextDatum(bottom_center);
@@ -359,7 +371,7 @@ public:
             c.setTextDatum(bottom_center);
         }
         c.setTextDatum(top_left);
-        drawFooter(c, "arrows/1-6 select  ENTER open");
+        drawFooter(c, "arrows/1-8 select  ENTER open  ? help");
     }
 
 private:

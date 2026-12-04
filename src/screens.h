@@ -8,6 +8,7 @@ Screen* levelScreen();
 Screen* settingsScreen();
 Screen* timerSettingsScreen();
 Screen* drillsScreen();
+Screen* dryFireScreen();
 Screen* drillTimerScreen(int drillIndex);
 
 // Current IMU pitch (deg, along the long edge, nose-up positive) and roll, offsets applied.
